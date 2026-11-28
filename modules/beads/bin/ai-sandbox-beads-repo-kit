@@ -120,7 +120,8 @@ for event in list(hooks):
         if g['hooks']:
             groups.append(g)
     hooks[event] = groups
-hooks.setdefault('SessionStart', []).insert(0, {'hooks': [{'type': 'command', 'command': cmd('session-start')}]})
+# In a cloud sandbox session-start installs bd and dolt and clones the database: allow it time.
+hooks.setdefault('SessionStart', []).insert(0, {'hooks': [{'type': 'command', 'command': cmd('session-start'), 'timeout': 600}]})
 hooks.setdefault('UserPromptSubmit', []).append({'hooks': [{'type': 'command', 'command': cmd('status')}]})
 hooks.setdefault('PreToolUse', []).append({'matcher': 'Bash', 'hooks': [{'type': 'command', 'command': cmd('prepush-hook')}]})
 deny = s.setdefault('permissions', {}).setdefault('deny', [])
@@ -144,9 +145,10 @@ if os.path.exists(path):
     if BEGIN in text and END in text:
         text = re.sub(re.escape(BEGIN) + r'.*?' + re.escape(END), lambda m: block, text, count=1, flags=re.S)
     else:
-        m = re.match(r'---\n.*?\n---\n', text, re.S)
-        head, rest = (m.group(0), text[m.end():]) if m else ('', text)
-        text = head + '\n' + block + '\n\n' + rest.lstrip('\n')
+        # After the frontmatter and the first H1, if there is one.
+        m = re.match(r'(---\n.*?\n---\n)?\s*(# [^\n]*\n)?', text, re.S)
+        head = (m.group(1) or '') + ('\n' + m.group(2) if m.group(2) else '')
+        text = head + '\n' + block + '\n\n' + text[m.end():].lstrip('\n')
 else:
     text = ('---\nname: beads\ndescription: >-\n  How this repository tracks work in beads (bd): how bd reaches its database\n'
             '  on an ai-sandbox host and in a cloud sandbox, what the hooks already do, what\n'

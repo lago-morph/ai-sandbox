@@ -1137,6 +1137,14 @@ EOF
   assert_contains "$(cat "$r/.beads/config.yaml")" 'remote: "https://doltremoteapi.dolthub.com/acct/my-db"'
   # A metadata.json naming another database is the repo's: refused.
   assert_fails "$rk" "$r" other-db pid-9
+  # A repo's existing skill (no block yet): the block goes after its frontmatter and first H1.
+  local r2="$T/r2"; git init -q "$r2"; mkdir -p "$r2/.claude/skills/beads"
+  printf -- '---\nname: beads\n---\n\n# Our beads\n\nOur rules.\n' > "$r2/.claude/skills/beads/SKILL.md"
+  "$rk" "$r2" my-db pid-9 > /dev/null
+  local sk; sk=$(cat "$r2/.claude/skills/beads/SKILL.md")
+  assert_eq "$(head -n 5 <<<"$sk")" $'---\nname: beads\n---\n\n# Our beads'
+  assert_contains "$(sed -n 6,8p <<<"$sk")" "<!-- beads-kit:begin"
+  assert_eq "$(tail -n 1 <<<"$sk")" "Our rules."
 }
 
 # ------------------------------------------------------------------ main
