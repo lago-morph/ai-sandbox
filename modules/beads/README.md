@@ -360,7 +360,9 @@ Don't install, initialise or start anything; tell the owner and stop.
 ### Onboarding a repo
 
 Only when the owner asks. Instructions for the agent; tell the owner what you're about to do at
-each step that changes something outside the clone.
+each step that changes something outside the clone. The DoltHub credentials are already on the
+host (see [Credentials](#credentials): environment variable, then `~/.secrets/<name>`); check
+them with `ai-sandbox-secret has <name>` and ask the owner only for one that's missing.
 
 1. Work out `<db>` from `origin` (see [Database names](#database-names)). Check that the server is
    running and not stopped on purpose.
@@ -376,7 +378,8 @@ each step that changes something outside the clone.
    which would halt the sync). It holds the sync's lock throughout, so the sync never sees the
    database half-made. It prints the project id; go to step 6.
 5. **Neither:** a DoltHub database can't be deleted once created (the API has no delete), so get the
-   owner's explicit OK. Create `<account>/<db>` on DoltHub as **private**, then
+   owner's explicit OK. A request that already grants it ("onboard beads for this repository, and
+   you can create the dolt db") is that OK: don't ask again. Create `<account>/<db>` on DoltHub as **private**, then
    `ai-sandbox-beads-init <db> <prefix>` (prefix from the repo's beads config, or ask the owner).
    It runs `bd init` from a scratch directory that isn't a git repo, never in the clone:
    `bd init --server --external --server-host 127.0.1.1 --server-port 3307 --database <db>
@@ -398,10 +401,15 @@ each step that changes something outside the clone.
 7. Verify: `bash .claude/beads/beads.sh session-start` in the clone shows the status line and
    `bd ready`; a worktree (if the repo has one) sees the same issues; one sync
    (`ai-sandbox-beads-sync`) logs `<db> ok`.
-8. Commit the kit's files on a branch and open a PR in the repo (follow the repo's own PR rules).
+8. **A brand-new database only (step 5): test the first bead.** Create a bead titled "First-bead
+   test (safe to ignore)" whose description says it only tests the first bead in the new
+   database (with the date); claim it, show it, run one sync (`<db> ok`, `ahead=` above 0), check
+   DoltHub's SQL API lists it, then close it with a reason saying the test passed and sync again.
+   If anything fails, stop: the database isn't working yet.
+9. Commit the kit's files on a branch and open a PR in the repo (follow the repo's own PR rules).
    Tell the owner what a cloud sandbox needs once per cloud environment (see
    [The repo kit](#the-repo-kit)): the `DOLTHUB_CREDS_JWK` variable and network access.
-9. Tell the owner if the repo's committed beads config would interfere, without changing it (that
+10. Tell the owner if the repo's committed beads config would interfere, without changing it (that
    belongs to the repo): `dolt.auto-push: true`, `dolt.shared-server: true`, `dolt.auto-commit`
    off, bd's git hooks importing a tracked `issues.jsonl` on checkout, or an older hand-made beads
    setup (hooks or scripts that start servers or run `bd sync`).
