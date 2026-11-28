@@ -130,6 +130,18 @@ allow = s.setdefault('permissions', {}).setdefault('allow', [])
 for r in ['Bash(bash .claude/beads/beads.sh:*)', 'Bash(bash "$CLAUDE_PROJECT_DIR/.claude/beads/beads.sh":*)']:
     if r not in allow:
         allow.append(r)
+# Everyday tracking with bd (read, create, update, comment, close, dependencies, labels): without
+# these, auto mode in a cloud sandbox asked before every bead write (first cloud run, 2026-11-28).
+# Not allowed: delete/purge/prune, sql, admin, config, dolt, sync, backup/restore/import, migrate,
+# compact/flatten/gc, init/bootstrap/doctor/hooks/setup (the deny rules below win anyway).
+for sub in ['ready', 'show', 'list', 'search', 'count', 'status', 'statuses', 'types', 'blocked',
+            'stale', 'history', 'children', 'graph', 'epic', 'info', 'where', 'version', 'lint',
+            'create', 'update', 'close', 'reopen', 'unclaim', 'assign', 'priority', 'defer',
+            'undefer', 'comment', 'comments', 'note', 'label', 'tag', 'dep', 'link', 'duplicate',
+            'supersede']:
+    r = f'Bash(bd {sub}:*)'
+    if r not in allow:
+        allow.append(r)
 deny = s['permissions'].setdefault('deny', [])
 for r in ['Bash(bd init:*)', 'Bash(bd bootstrap:*)', 'Bash(bd sync:*)', 'Bash(bd dolt start:*)',
           'Bash(bd dolt stop:*)', 'Bash(bd dolt killall:*)', 'Bash(bd dolt push:*)', 'Bash(bd dolt pull:*)',

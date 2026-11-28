@@ -1177,6 +1177,8 @@ EOF
   local s; s=$(cat "$r/.claude/settings.json")
   assert_contains "$s" "echo mine"; assert_contains "$s" "Bash(ls:*)"
   assert_contains "$s" "Bash(bash .claude/beads/beads.sh:*)"   # auto mode mustn't block recovery
+  assert_contains "$s" "Bash(bd comments:*)"; assert_contains "$s" "Bash(bd create:*)"   # nor bead writes
+  refute grep -q 'Bash(bd delete:\*)\|Bash(bd sql:\*)\|Bash(bd sync:\*)"' <<<"$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["permissions"]["allow"])' "$r/.claude/settings.json")"
   assert_eq "$(grep -c 'beads.sh\\" session-start' <<<"$s")" 1
   assert_contains "$(cat "$r/.claude/skills/beads/SKILL.md")" "My own rule."
   assert_eq "$(grep -c 'beads-kit:begin' "$r/.claude/skills/beads/SKILL.md")" 1
