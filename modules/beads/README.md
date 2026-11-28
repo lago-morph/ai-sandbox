@@ -312,7 +312,7 @@ network isn't up on the first try). Writes in that window are the "diverged on w
 | Class | Examples | Action |
 |---|---|---|
 | **hard** | Diverged (found by the ahead/behind count, before anything changes) or conflicts; authentication or permission failure; DoltHub database (or its `main`) missing; a database with no `dolthub` remote, or with another remote; database left mid-merge; the sync itself crashing (`class=sync-failed`, via `OnFailure=`); **any error not listed as soft** | **Halt now.** |
-| **soft** | Anything that can't connect: network down, DNS, timeout, DoltHub 5xx, our server not reachable; also a push rejected because DoltHub moved since this run's fetch (a race: the next run's fetch shows whether it's a divergence) and a merge refused because of a write in progress | **Halt after 15 minutes** of continuous failure. |
+| **soft** | Anything that can't connect or is busy: network down, DNS, timeout, DoltHub 5xx or 429/rate limiting, transient gRPC codes (`Unavailable` such as DoltHub's "no healthy upstream", `DeadlineExceeded`, `ResourceExhausted`, `Aborted`), a dropped connection (`transport is closing`, GOAWAY), our server not reachable; also a push rejected because DoltHub moved since this run's fetch (a race: the next run's fetch shows whether it's a divergence) and a merge refused because of a write in progress | **Halt after 15 minutes** of continuous failure. |
 
 The 15 minutes count from the first failure of the current run of failures, kept in
 `beads-sync.state` (written atomically; an unreadable file counts as "failing since now", never as
