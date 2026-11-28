@@ -124,7 +124,13 @@ for event in list(hooks):
 hooks.setdefault('SessionStart', []).insert(0, {'hooks': [{'type': 'command', 'command': cmd('session-start'), 'timeout': 600}]})
 hooks.setdefault('UserPromptSubmit', []).append({'hooks': [{'type': 'command', 'command': cmd('status')}]})
 hooks.setdefault('PreToolUse', []).append({'matcher': 'Bash', 'hooks': [{'type': 'command', 'command': cmd('prepush-hook')}]})
-deny = s.setdefault('permissions', {}).setdefault('deny', [])
+# The kit's own commands are the documented recovery path (setup, status, diagnose); without an
+# allow rule, auto mode may refuse `setup` (it starts a server), leaving a session stuck.
+allow = s.setdefault('permissions', {}).setdefault('allow', [])
+for r in ['Bash(bash .claude/beads/beads.sh:*)', 'Bash(bash "$CLAUDE_PROJECT_DIR/.claude/beads/beads.sh":*)']:
+    if r not in allow:
+        allow.append(r)
+deny = s['permissions'].setdefault('deny', [])
 for r in ['Bash(bd init:*)', 'Bash(bd bootstrap:*)', 'Bash(bd sync:*)', 'Bash(bd dolt start:*)',
           'Bash(bd dolt stop:*)', 'Bash(bd dolt killall:*)', 'Bash(bd dolt push:*)', 'Bash(bd dolt pull:*)',
           'Bash(bd doctor --fix:*)', 'Bash(bd migrate:*)', 'Bash(dolt sql-server:*)', 'Bash(dolt clone:*)']:
