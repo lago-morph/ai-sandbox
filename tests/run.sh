@@ -732,6 +732,14 @@ assert b.classify('rpc error: code = Unavailable desc = 503 Service Unavailable'
 assert b.classify('Error 1105: ! [rejected] main -> main (non-fast-forward)') == 'soft'
 assert b.classify("Error 1105 (HY000): could not access dolt url 'https://doltremoteapi.dolthub.com/a/b': rpc error: code = Unavailable desc = no healthy upstream") == 'soft'  # 2026-11-28 11:15
 assert b.classify('permission denied: unauthenticated') == 'hard'
+for m in ['rpc error: code = DeadlineExceeded desc = context deadline exceeded',
+          'rpc error: code = ResourceExhausted desc = quota', 'rpc error: code = Aborted desc = retry',
+          'upstream connect error or disconnect/reset before headers', 'rpc error: code = Unavailable desc = transport is closing',
+          'HTTP 429 Too Many Requests', 'http2: server sent GOAWAY and closed the connection']:
+    assert b.classify(m) == 'soft', m
+for m in ['rpc error: code = Unauthenticated desc = bad creds', 'rpc error: code = PermissionDenied desc = no',
+          'rpc error: code = NotFound desc = database not found']:
+    assert b.classify(m) == 'hard', m
 assert b.classify('repository not found') == 'hard'
 assert b.classify('something nobody expected') == 'hard'
 s, stop = {}, False
