@@ -27,7 +27,25 @@ initialise or start anything; tell the owner and stop.
 
 When the owner asks ("onboard beads for this repository"). Follow "Onboarding a repo" in the
 README step by step; tell the owner what you're about to do at each step that changes something
-outside the clone. In short:
+outside the clone.
+
+**Credentials: look before asking.** The DoltHub credentials are already on this host. Each is
+read from its environment variable first, then from the secrets backend, whose default is a file
+in `~/.secrets/`:
+
+| What | Environment variable | Secret (`~/.secrets/<name>`) |
+|---|---|---|
+| DoltHub account name | `DOLTHUB_ACCOUNT` | `dolthub-account` |
+| DoltHub API token (onboarding only) | `DH_TOKEN` | `dolthub` |
+| Dolt credential key (JWK) | `DOLT_CREDS_JWK` | `dolthub-creds` |
+
+Check with `ai-sandbox-secret has <name>` (never print a value; the commands below read them
+themselves). Ask the owner only for one that is missing everywhere, and tell them to store it with
+`ai-sandbox-secret set <name>`, not to paste it into the chat.
+
+**Permission given up front.** If the owner's request already says you may create the DoltHub
+database (for example "onboard beads for this repository, and you can create the dolt db"), that
+is the explicit OK step 5 needs: don't ask again. Without it, ask before step 5 creates anything.
 
 1. The database name is the repo name from `origin` (lowercased, GitHub owner dropped). Check
    the server is running and not stopped on purpose.
@@ -37,18 +55,31 @@ outside the clone. In short:
    the account with `GET https://www.dolthub.com/api/v1alpha1/user`; DoltHub answers 404 for both
    "missing" and "not yours"): `ai-sandbox-beads-clone <db>` (never `DOLT_CLONE` or `dolt clone`:
    bd can't open the result).
-5. Neither: creating a DoltHub database can't be undone. Get the owner's explicit OK, create it
-   as **private**, then `ai-sandbox-beads-init <db> <prefix>` (never `bd init` yourself).
+5. Neither: creating a DoltHub database can't be undone. With the owner's OK (asked now, or given
+   in the request), create it as **private**, then `ai-sandbox-beads-init <db> <prefix>` (never
+   `bd init` yourself).
 6. `ai-sandbox-beads-repo-kit <repo dir> <db> <project id>` (the id step 4 or 5 printed). It
    writes `.beads/metadata.json` and the repo kit, which makes beads work the same way in a cloud
    sandbox. If it refuses because `metadata.json` names something else, tell the owner.
 7. Verify: `bash .claude/beads/beads.sh session-start` shows the status line and `bd ready`; a
    worktree sees the same issues; `ai-sandbox-beads-sync` logs `<db> ok`.
-8. Commit the kit's files on a branch and open a PR (the repo's own PR rules apply). Tell the
+8. **A brand-new database only (step 5): test the first bead.** Run each as one plain command:
+   - `bd create "First-bead test (safe to ignore)" -t task -p 4 -d "Only here to test the first bead in the new database <db>, created by beads onboarding on <date>. Opened, checked and closed automatically; there is no work to do."`
+   - `bd update <id> --claim`, then `bd show <id>`: it is in progress, with that title.
+   - `ai-sandbox-beads-sync`, and check its log line for `<db>` says `ok` with `ahead=` above 0.
+   - Check it reached DoltHub: the API's SQL endpoint
+     (`GET https://www.dolthub.com/api/v2/databases/<account>/<db>/sql` with `ref=main` and
+     `q=SELECT id, status FROM issues`, the token in an `Authorization: Bearer` header from a
+     file or process substitution, never on the command line) lists the bead.
+   - `bd close <id> --reason "first-bead test passed: created, claimed, shown, synced to DoltHub"`,
+     then `ai-sandbox-beads-sync` once more (`ok`).
+
+   If any part fails, stop and tell the owner: the database isn't working yet.
+9. Commit the kit's files on a branch and open a PR (the repo's own PR rules apply). Tell the
    owner a cloud environment needs, once, the `DOLTHUB_CREDS_JWK` variable and network access to
    doltremoteapi.dolthub.com, registry.npmjs.org and github.com.
-9. Tell the owner about committed beads settings that would interfere (README step 9); don't
-   change them.
+10. Tell the owner about committed beads settings that would interfere (README step 9); don't
+    change them.
 
 A repo already using bd's embedded mode stays there until the owner moves its data. A repo with
 `.claude/beads/beads.sh` is onboarded: its own `beads` skill says how it works, and its
