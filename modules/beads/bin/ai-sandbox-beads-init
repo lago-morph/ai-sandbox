@@ -45,6 +45,10 @@ size=$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["data"].g
 
 scratch=$(mktemp -d)
 trap 'rm -rf "$scratch" "$resp"' EXIT
+# Hold the sync's lock until the database has its dolthub remote: a sync that saw it before then
+# would halt the server (no dolthub remote). The sync waits up to 300 s for this lock.
+exec 9>"$BEADS_SYNC_LOCK"
+flock -w 120 9 || die "the sync has held its lock for 2 minutes; try again"
 echo "bd init in a scratch directory ($scratch) against $BEADS_HOST:$BEADS_PORT, database $db"
 (cd "$scratch" && BEADS_DOLT_AUTO_START=0 "$AI_SANDBOX_BIN/bd" init --server --external \
   --server-host "$BEADS_HOST" --server-port "$BEADS_PORT" --database "$db" --prefix "$prefix" \

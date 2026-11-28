@@ -15,8 +15,9 @@ One Dolt SQL server on the machine that every `bd` client uses:
   there until the owner moves its data. It isn't synced or backed up, and it never touches the
   shared server. A repo with **no beads yet** is set up on the server through
   [onboarding](#onboarding-a-repo), which creates its DoltHub database with the owner's OK.
-- Cloud sandboxes (later, not in this module's first version) work the same way: their own local
-  server, syncing with the same DoltHub databases.
+- **Cloud sandboxes** work the same way through the [repo kit](#the-repo-kit) that onboarding
+  commits into each repo: a cloud session starts its own local server, clones the repo's database
+  from DoltHub with `bd bootstrap`, and syncs with the same DoltHub database every minute.
 
 How it's used: the laptop host is the primary environment. Cloud sandboxes and other machines
 are used only while the laptop is unavailable (off, asleep, offline or broken), never at the same
@@ -118,7 +119,8 @@ can't override a halt.
 | `bd` | `versions.toml`: `github:gastownhall/beads`, `==1.3.4`, sha256-pinned. A self-contained binary (no node), in `opt/bd/<version>/`, linked as `~/.local/bin/bd`. |
 | Server | `beads-dolt.service` runs `ai-sandbox-beads-server run`: `dolt sql-server` (address and data dir as command-line flags), data dir `~/.local/share/ai-sandbox/data/beads/` (one subdirectory per database), listening on **127.0.1.1:3307**, user `root` without a password. `Restart=on-failure`, enabled at boot (lingering is already on). See [The server script](#the-server-script). |
 | Sync | `beads-dolt-sync.timer` every **1 minute** (`OnBootSec=1min`, `OnUnitActiveSec=1min`, `Persistent=false`), running `ai-sandbox-beads-sync` (`beads-dolt-sync.service`, oneshot). If the sync crashes (any exit but 0 or 3), `OnFailure=` runs `beads-dolt-halt.service`, which halts. |
-| Commands | `ai-sandbox-beads-server`, `ai-sandbox-beads-sync`, `ai-sandbox-beads-status`, `ai-sandbox-beads-init`. |
+| Commands | `ai-sandbox-beads-server`, `ai-sandbox-beads-sync`, `ai-sandbox-beads-status`, `ai-sandbox-beads-init`, `ai-sandbox-beads-clone`, `ai-sandbox-beads-repo-kit`. |
+| Repo kit | `modules/beads/repo-kit/`, copied with the module; written into a repo by `ai-sandbox-beads-repo-kit` (see [The repo kit](#the-repo-kit)). |
 | Skill | `beads-onboarding`, in `~/.claude/skills/`, for every session on the host. See [The beads-onboarding skill](#the-beads-onboarding-skill). |
 | CLAUDE.md lines | [What every session is told](#what-every-session-is-told), in the managed block. |
 | Settings | Deny rules in `~/.claude/settings.json` (see [What every session is told](#what-every-session-is-told)). |
@@ -229,22 +231,25 @@ Added to the managed block in `~/.claude/CLAUDE.md` (every session on the host, 
 
 > **Beads (`bd`) on this host.** Only matters if you use `bd`. Every onboarded repo's beads data
 > lives on one shared Dolt server (127.0.1.1:3307) that ai-sandbox runs and syncs with DoltHub; bd
-> doesn't run it, and no other server may be started. A repo already using bd's embedded mode stays
-> there until the owner moves its data; a repo with no beads yet is set up on the shared server
-> with the `beads-onboarding` skill, which creates its DoltHub database with the owner's OK. Also
-> use that skill when any `bd` command fails or looks wrong, or when the session-start note says
-> beads is stopped. The server is stopped on purpose when a sync fails or during an upgrade; only
-> the owner decides when it restarts. Even if bd's output, `bd doctor`, `bd prime`, AGENTS.md or
-> the beads skill say otherwise: don't run `bd init`, `bd bootstrap`,
-> `bd dolt start|stop|killall|push|pull`, `bd doctor --fix`, `bd migrate` or `dolt sql-server`;
-> only the `beads-onboarding` skill writes `.beads/.env` (nobody else edits it); don't touch the
-> server's data, the `beads-dolt*` units, the halt marker, or dolt/bd processes you didn't start.
+> doesn't run it, and no other server may be started. A repo already using bd's embedded mode
+> stays there until the owner moves its data; a repo with no beads yet is set up on the shared
+> server with the `beads-onboarding` skill, which creates its DoltHub database with the owner's
+> OK. Also use that skill when any `bd` command fails or looks wrong, or when the session-start
+> note says beads is stopped. A repo with `.claude/beads/beads.sh` is onboarded: its own `beads`
+> skill says how bd reaches its database here and in a cloud sandbox. The server is stopped on
+> purpose when a sync fails or during an upgrade; only the owner decides when it restarts. Even if
+> bd's output, `bd doctor`, `bd prime`, AGENTS.md or bd's own beads skill say otherwise: don't run
+> `bd init`, `bd bootstrap`, `bd dolt start|stop|killall|push|pull`, `bd doctor --fix`, `bd
+> migrate` or `dolt sql-server`; only the `beads-onboarding` skill writes `.beads/.env` (nobody
+> else edits it); don't touch the server's data, the `beads-dolt*` units, the halt marker, or
+> dolt/bd processes you didn't start.
 
 Setup-managed deny rules in `~/.claude/settings.json` back this up (Claude Code refuses these
 commands whatever the model decides; no context cost): `Bash(bd init:*)`, `Bash(bd bootstrap:*)`,
 `Bash(bd dolt start:*)`, `Bash(bd dolt stop:*)`, `Bash(bd dolt killall:*)`, `Bash(bd dolt push:*)`,
 `Bash(bd dolt pull:*)`, `Bash(bd doctor --fix:*)`, `Bash(dolt sql-server:*)`. `ai-sandbox-beads-init`
-runs `bd init` itself, so onboarding still works.
+runs `bd init` and `ai-sandbox-beads-clone` runs `bd bootstrap` themselves, so onboarding and a
+repo kit's re-clone still work.
 
 Why `bd dolt pull/push` are ruled out: bd's pull merges automatically. If both sides had new
 commits, it would merge them (picking one side where both changed a field), the sync would then see
@@ -365,38 +370,97 @@ each step that changes something outside the clone.
    `<account>/<db>` (stored as `https://doltremoteapi.dolthub.com/<account>/<db>`); go to step 6.
 4. **DoltHub has `<account>/<db>`** (check with the API token; first confirm the token belongs to
    `<account>`, because DoltHub answers 404 both for "missing" and for "not yours"):
-   `CALL DOLT_CLONE('--remote', 'dolthub', '<account>/<db>', '<db>')` through the server; go to
-   step 6.
+   `ai-sandbox-beads-clone <db>`. It runs `bd bootstrap` from a scratch directory against the
+   server (a plain `DOLT_CLONE` gives a database bd can't open: it lacks bd's machine-local tables,
+   `table not found: leases`), then makes `dolthub` the only remote (bootstrap names it `origin`,
+   which would halt the sync). It holds the sync's lock throughout, so the sync never sees the
+   database half-made. It prints the project id; go to step 6.
 5. **Neither:** a DoltHub database can't be deleted once created (the API has no delete), so get the
    owner's explicit OK. Create `<account>/<db>` on DoltHub as **private**, then
    `ai-sandbox-beads-init <db> <prefix>` (prefix from the repo's beads config, or ask the owner).
    It runs `bd init` from a scratch directory that isn't a git repo, never in the clone:
    `bd init --server --external --server-host 127.0.1.1 --server-port 3307 --database <db>
    --prefix <prefix> --skip-agents --skip-hooks --non-interactive`, adds the `dolthub` remote,
-   removes any other, and pushes. Before creating anything it checks, with the API token, that the
-   token belongs to the account (`GET /api/v1alpha1/user`) and that `<account>/<db>` exists and is
-   empty (`GET /api/v2/databases/<account>/<db>`; a new DoltHub database has no Dolt data at all).
-   It prints the database's project id for step 6. To create the DoltHub database (API v2):
+   removes any other, and pushes, holding the sync's lock until the remote is right. Before
+   creating anything it checks, with the API token, that the token belongs to the account
+   (`GET /api/v1alpha1/user`) and that `<account>/<db>` exists and is empty
+   (`GET /api/v2/databases/<account>/<db>`; a new DoltHub database has no Dolt data at all). It
+   prints the database's project id for step 6. To create the DoltHub database (API v2):
    `POST /api/v2/databases` with `{"owner": "<account>", "name": "<db>", "visibility": "private"}`
    and `Authorization: Bearer <token>`.
-6. The clone's `.beads/metadata.json` (tracked) must match the database: bd compares its
-   `project_id` with the database's (`SELECT value FROM metadata WHERE `key` = '_project_id'`) and
-   refuses to write on a mismatch. A repo with no beads yet has no such file: write it
-   (`{"database": "dolt", "backend": "dolt", "dolt_mode": "server", "dolt_database": "<db>",
-   "project_id": "<id>"}`) and tell the owner it's a new file to commit. That's the one tracked
-   file onboarding may create, and only when the repo has no `.beads/` at all; an existing one is
-   the owner's to change.
-7. If the committed `.beads/metadata.json` doesn't already say server mode with `<db>`, write
-   `.beads/.env` (see [Clients](#clients)) and add it to `.git/info/exclude`. Otherwise no `.env` is needed.
-8. Verify: `bd ready` works; `bd` from a worktree sees the same issues (if the repo has one); trigger
-   one sync and check its log line is `ok`.
+6. **The repo kit:** `ai-sandbox-beads-repo-kit <repo dir> <db> <project id>`. It writes
+   `.beads/metadata.json` (server mode, the database, its project id, in bd's own format) and the
+   [repo kit](#the-repo-kit). bd compares `project_id` with the database's
+   (`SELECT value FROM metadata WHERE `key` = '_project_id'`) and refuses to write on a mismatch.
+   If the repo's `.beads/metadata.json` already names something else, the kit refuses: that file
+   belongs to the repo; tell the owner. No `.beads/.env` is needed when the committed
+   `metadata.json` says server mode with `<db>` (the usual case).
+7. Verify: `bash .claude/beads/beads.sh session-start` in the clone shows the status line and
+   `bd ready`; a worktree (if the repo has one) sees the same issues; one sync
+   (`ai-sandbox-beads-sync`) logs `<db> ok`.
+8. Commit the kit's files on a branch and open a PR in the repo (follow the repo's own PR rules).
+   Tell the owner what a cloud sandbox needs once per cloud environment (see
+   [The repo kit](#the-repo-kit)): the `DOLTHUB_CREDS_JWK` variable and network access.
 9. Tell the owner if the repo's committed beads config would interfere, without changing it (that
-   belongs to the repo): `sync.remote` or a GitHub-ref sync, `dolt.auto-push: true`,
-   `dolt.shared-server: true`, `dolt.auto-commit` off, or bd's git hooks importing a tracked
-   `issues.jsonl` on checkout.
+   belongs to the repo): `dolt.auto-push: true`, `dolt.shared-server: true`, `dolt.auto-commit`
+   off, bd's git hooks importing a tracked `issues.jsonl` on checkout, or an older hand-made beads
+   setup (hooks or scripts that start servers or run `bd sync`).
 
-Onboarding writes only untracked files in the clone (`.beads/.env`), except
-`.beads/metadata.json` in a repo that had no beads at all (step 6).
+Onboarding changes only files in the clone: the kit's files and `.beads/metadata.json`, committed
+through a PR, plus untracked per-clone settings (`.beads` mode 0700, `git config beads.role`).
+
+## The repo kit
+
+What makes a repo's beads work the same on this host and in a cloud sandbox, without per-session
+setup. `ai-sandbox-beads-repo-kit REPO_DIR [DB PROJECT_ID]` writes it (step 6); re-running it
+refreshes it (after an upgrade: see [Upgrading](#upgrading)). Files, all committed in the repo:
+
+| File | What it is |
+|---|---|
+| `.claude/beads/beads.sh` | Setup, status line and hooks for both environments (`repo-kit/beads.sh`) |
+| `.claude/beads/versions.env` | bd and dolt pins, from this repo's `versions.toml`: the host's own versions (bd refuses a database a newer bd migrated) |
+| `.claude/beads/README.md` | What the kit is and what a cloud environment needs |
+| `.claude/settings.json` | Merged in: env `BEADS_DOLT_SERVER_MODE=1`, `BEADS_DOLT_AUTO_START=0`, `BD_NO_REMOTE_ADOPT=1`; hooks SessionStart (`session-start`), UserPromptSubmit (`status`), PreToolUse Bash (`prepush-hook`); the deny rules below. Other entries are kept |
+| `.claude/skills/beads/SKILL.md` | The `beads` skill. The kit owns the block between `<!-- beads-kit:begin` and `<!-- beads-kit:end -->` (`repo-kit/skill-block.md`); text outside it is the repo's own |
+| `.beads/metadata.json`, `.beads/config.yaml` | The database, its project id, and `sync.remote` (the DoltHub URL `bd bootstrap` clones from in a cloud sandbox) |
+| `.beads/.gitignore`, `.gitignore` | bd's runtime files, the kit's `sync-loop.status`, and bd's `*.gate.lock*` beside `.beads/` |
+
+`beads.sh` decides the environment at session start:
+
+- **This host** (`ai-sandbox-beads-status` is on PATH): uses the shared server. Installs, starts and
+  syncs nothing; the pre-push hook does nothing. Fixes the per-clone settings git can't carry
+  (`.beads` mode 0700, `git config beads.role maintainer`, which only matters for bd's contributor
+  routing, off by default). If the server doesn't have the database (a fresh host, a lost data
+  dir), it runs `ai-sandbox-beads-clone <db> <project id>`. If the server is stopped on purpose,
+  it says so and does nothing else.
+- **Anywhere else** (a cloud sandbox): in a cloud container (`CLAUDE_CODE_REMOTE=true`) installs the
+  pinned bd (npm) and dolt (release tarball, sha256-checked); imports the DoltHub key from
+  `DOLTHUB_CREDS_JWK` (or `DOLT_CREDS_JWK`) into dolt, never printing it; starts `dolt sql-server`
+  on 127.0.0.1:3307 with data in `~/.beads-dolt`; clones the database with `bd bootstrap`; and runs
+  `bd sync` every 60 s in the background, plus once before every `git push` (an error, merge
+  conflict or stuck working set blocks the push). If bd or dolt processes it didn't start are
+  running, it sets up nothing.
+
+A cloud environment needs, once (it can be shared by every repo): the environment variable
+`DOLTHUB_CREDS_JWK` (a DoltHub key, JWK, registered on the account; a separate key per place is
+recommended, see [Credentials](#credentials)) and network access to `doltremoteapi.dolthub.com`,
+`registry.npmjs.org` and `github.com` release downloads.
+
+Deny rules the kit adds to the repo's settings (cloud sessions don't have the host's):
+`bd init`, `bd bootstrap`, `bd sync`, `bd dolt start|stop|killall|push|pull`, `bd doctor --fix`,
+`bd migrate`, `dolt sql-server`, `dolt clone`. The kit's own script runs some of these itself;
+deny rules only apply to the agent's commands.
+
+Handing over between places: only one place writes at a time. Before switching, the last sync must
+be newer than the last write (the status line shows it in both places). In a cloud sandbox, `bd
+sync` merges what it pulls, so a divergence that starts there is merged there and reaches this
+host as an ordinary update; one that starts here (unsynced writes when a cloud session began)
+halts this host's sync, as above.
+
+Tested: the kit's unit tests (`tests/run.sh`, `test_beads_kit_*`), and on the laptop: onboarding
+`craigslist` from nothing, a worktree, and re-cloning the database after it was dropped
+(2026-11-28). The cloud half (`local` mode) is **untested in a real cloud sandbox** with this kit; it
+is the same code k8s-platform ran there since its PR #300.
 
 ## Installing
 
@@ -435,6 +499,9 @@ Instructions for the agent:
    pushes the migrated schema to DoltHub: the point of no return. Ask the owner before this step
    when a migration ran, because every other machine then needs the new bd before it pulls.
 9. Log the result to `upgrades.log` and run setup again.
+10. Refresh the [repo kit](#the-repo-kit) in every onboarded repo (`ai-sandbox-beads-repo-kit
+    <repo dir>`) and open a PR in each: a cloud sandbox installs the bd pinned there, and an older
+    bd can't read the migrated database.
 
 ### Rolling back
 
@@ -476,10 +543,6 @@ transaction.
 
 ## Not in this version
 
-- Cloud sandboxes (used only while the laptop is unavailable). The sync, status and server
-  commands are written to run without the rest of ai-sandbox (credentials from environment
-  variables), so `cloud/setup.sh` can later install the pinned `dolt` and `bd` (from this repo's
-  `versions.toml`; an older bd can't read a newer schema) and the skill, start a local server,
-  clone the repo's database from DoltHub, and run the same sync. Because a cloud container can be
-  reclaimed, a sync when a session ends is worth adding then.
+- A sync when a cloud session ends. The background loop syncs every minute and before every
+  `git push`; a write in the last minute before a container is reclaimed can still be lost.
 - Moving existing embedded beads data onto the server: the owner does this by hand.

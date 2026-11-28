@@ -25,8 +25,9 @@ initialise or start anything; tell the owner and stop.
 
 ## Setting beads up in a repo
 
-Only when the owner asks. Follow "Onboarding a repo" in the README step by step; tell the owner
-what you're about to do at each step that changes something outside the clone. In short:
+When the owner asks ("onboard beads for this repository"). Follow "Onboarding a repo" in the
+README step by step; tell the owner what you're about to do at each step that changes something
+outside the clone. In short:
 
 1. The database name is the repo name from `origin` (lowercased, GitHub owner dropped). Check
    the server is running and not stopped on purpose.
@@ -34,21 +35,26 @@ what you're about to do at each step that changes something outside the clone. I
 3. Server already has the database: check its only remote is `dolthub` at `<account>/<db>`.
 4. DoltHub has `<account>/<db>` (check with the API token, after confirming the token belongs to
    the account with `GET https://www.dolthub.com/api/v1alpha1/user`; DoltHub answers 404 for both
-   "missing" and "not yours"): clone it through the
-   server with `CALL DOLT_CLONE('--remote', 'dolthub', '<account>/<db>', '<db>')`.
+   "missing" and "not yours"): `ai-sandbox-beads-clone <db>` (never `DOLT_CLONE` or `dolt clone`:
+   bd can't open the result).
 5. Neither: creating a DoltHub database can't be undone. Get the owner's explicit OK, create it
    as **private**, then `ai-sandbox-beads-init <db> <prefix>` (never `bd init` yourself).
-6. The clone's `.beads/metadata.json` must name the database and its project id
-   (`ai-sandbox-beads-init` prints it). A repo with no `.beads/` yet: write that file and tell the
-   owner to commit it. An existing one says embedded mode: tell the owner it needs changing.
-7. If the committed `.beads/metadata.json` doesn't already say server mode with this database,
-   write `.beads/.env` (contents in the README, "Clients") and add it to `.git/info/exclude`.
-   This skill is the only thing that writes `.beads/.env`.
-8. Verify `bd ready`, a worktree sees the same issues, and `ai-sandbox-beads-sync` logs `ok`.
+6. `ai-sandbox-beads-repo-kit <repo dir> <db> <project id>` (the id step 4 or 5 printed). It
+   writes `.beads/metadata.json` and the repo kit, which makes beads work the same way in a cloud
+   sandbox. If it refuses because `metadata.json` names something else, tell the owner.
+7. Verify: `bash .claude/beads/beads.sh session-start` shows the status line and `bd ready`; a
+   worktree sees the same issues; `ai-sandbox-beads-sync` logs `<db> ok`.
+8. Commit the kit's files on a branch and open a PR (the repo's own PR rules apply). Tell the
+   owner a cloud environment needs, once, the `DOLTHUB_CREDS_JWK` variable and network access to
+   doltremoteapi.dolthub.com, registry.npmjs.org and github.com.
 9. Tell the owner about committed beads settings that would interfere (README step 9); don't
    change them.
 
 A repo already using bd's embedded mode stays there until the owner moves its data. A repo with
-no beads yet is set up on the shared server with this skill (the steps above), which creates its
-DoltHub database with the owner's OK. A repo with no `.beads/.env` isn't necessarily embedded: if
-its committed `.beads/metadata.json` says server mode, it's on the server.
+`.claude/beads/beads.sh` is onboarded: its own `beads` skill says how it works, and its
+SessionStart hook re-clones its database here if the server lacks it.
+
+## Refreshing a repo's kit
+
+After a bd or dolt upgrade (README "Upgrading", step 10), or when a repo's status line says
+`the repo kit pins X`: `ai-sandbox-beads-repo-kit <repo dir>`, then a PR in that repo.

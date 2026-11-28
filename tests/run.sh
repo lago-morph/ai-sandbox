@@ -45,7 +45,7 @@ test_lint() {
   bash -n "$REPO/setup.sh"; bash -n "$REPO/setup-root.sh"; bash -n "$REPO/install.sh"
   local files
   files=$(cd "$REPO" && shopt -s nullglob && echo bin/* lib/*.sh lib/*/*.sh tests/*.sh tests/host/*.sh cloud/*.sh \
-    modules/*/bin/* modules/*/steps/*.sh tests/fixtures/modules/*/bin/* tests/fixtures/modules/*/steps/*.sh)
+    modules/*/bin/* modules/*/steps/*.sh modules/*/repo-kit/*.sh tests/fixtures/modules/*/bin/* tests/fixtures/modules/*/steps/*.sh)
   for f in $files; do bash -n "$REPO/$f"; done
   for f in "$REPO"/lib/*.py; do python3 -c 'import ast,sys; ast.parse(open(sys.argv[1]).read())' "$f"; done
   if command -v shellcheck >/dev/null; then
@@ -902,6 +902,241 @@ test_beads_sync_end_to_end() {
   assert_contains "$(tail -n1 "$log")" "error soft server:"
   BEADS_SOFT_WINDOW=0 BEADS_SOFT_RUNS=2 "$sync" || true
   assert_contains "$(cat "$T/halts")" "soft no successful sync for 0 min (2 runs)"
+}
+
+# ------------------------------------------------------------------ beads repo kit
+# .claude/beads/beads.sh as installed in a repo. Offline: every external command (pgrep, bd, dolt,
+# npm, curl, the ai-sandbox commands) is a stub; the repo, data dir and HOME are temp dirs.
+
+KIT="$REPO/modules/beads/repo-kit"
+# `! cmd` never trips set -e; refute does.
+refute() { if "$@"; then echo "unexpected success: $*"; return 1; fi; }
+
+# kit_env: a fake repo with the kit, stub commands on PATH. E is the fixture dir.
+kit_env() {
+  E="$T/kit"
+  mkdir -p "$E/repo/.beads" "$E/repo/.claude/beads" "$E/data" "$E/bin" "$E/log" "$E/inst" "$E/ais"
+  cp "$KIT/beads.sh" "$E/repo/.claude/beads/beads.sh"
+  printf 'BD_VERSION="9.9.9"\nDOLT_VERSION="8.8.8"\nDOLT_SHA256="%064d"\n' 0 > "$E/repo/.claude/beads/versions.env"
+  printf '{"dolt_mode": "server", "dolt_database": "testdb", "project_id": "pid-1"}' > "$E/repo/.beads/metadata.json"
+  chmod 775 "$E/repo/.beads"
+  git -C "$E/repo" init -q
+  # pgrep: answers from $E/pgrep.<name>; pgrep.<name>.once only on the first call.
+  cat > "$E/bin/pgrep" <<EOF
+#!/bin/bash
+n="\$2"
+if [ -f "$E/pgrep.\$n.once" ]; then cat "$E/pgrep.\$n.once"; rm -f "$E/pgrep.\$n.once"; exit 0; fi
+[ -f "$E/pgrep.\$n" ] && cat "$E/pgrep.\$n"
+exit 0
+EOF
+  cat > "$E/bin/bd" <<EOF
+#!/bin/bash
+echo "bd \$*" >> "$E/log/bd"
+case "\$1" in
+  version) echo "bd version \$(cat "$E/bd.version" 2>/dev/null || echo 9.9.9) (stub)";;
+  status) [ -f "$E/db.missing" ] && { echo "Error: database not found" >&2; exit 1; }
+          echo '{"summary":{"ready_issues": 3, "in_progress_issues": 1}}';;
+  sync) exit \$(cat "$E/bd.sync.rc" 2>/dev/null || echo 0);;
+  bootstrap) rm -f "$E/db.missing"; mkdir -p "$E/data/testdb";;
+  ready) echo "ready-queue";;
+esac
+exit 0
+EOF
+  cat > "$E/bin/dolt" <<EOF
+#!/bin/bash
+printf 'dolt' >> "$E/log/dolt"; for a in "\$@"; do printf ' %s' "\$a" >> "$E/log/dolt"; done; echo >> "$E/log/dolt"
+for a in "\$@"; do
+  case "\$a" in
+    sql) [ -f "$E/server.up" ]; exit \$?;;
+    sql-server) touch "$E/server.up"; exec sleep 300;;
+    version) echo "dolt version \$(cat "$E/dolt.version" 2>/dev/null || echo 8.8.8)"; exit 0;;
+    import) cat > "$E/log/import.stdin"; touch "$E/creds.ok"; exit 0;;
+    check) [ -f "$E/creds.ok" ]; exit \$?;;
+  esac
+done
+exit 0
+EOF
+  printf '#!/bin/bash\necho "npm $*" >> "%s/log/npm"\n' "$E" > "$E/bin/npm"
+  printf '#!/bin/bash\nwhile [ $# -gt 0 ]; do [ "$1" = -o ] && { echo garbage > "$2"; shift; }; shift; done\n' > "$E/bin/curl"
+  chmod +x "$E/bin/"*
+}
+# kit_host [running|STOPPED]: make the fixture an ai-sandbox host whose server is in that state.
+kit_host() {
+  printf '#!/bin/bash\n[ -f "%s/halted" ] && echo "STOPPED ON PURPOSE by beads sync at x: y (class=hard)" || echo running\n' "$E" > "$E/ais/ai-sandbox-beads-status"
+  printf '#!/bin/bash\necho "clone $*" >> "%s/log/clone"\n[ -f "%s/clone.fail" ] && { echo "clone failed: no such database" >&2; exit 1; }\nrm -f "%s/db.missing"\n' "$E" "$E" "$E" > "$E/ais/ai-sandbox-beads-clone"
+  chmod +x "$E/ais/"*
+  [ "${1:-running}" = STOPPED ] && touch "$E/halted"
+  return 0
+}
+# kit SUBCOMMAND...: runs the kit; output in OUT, exit status in RC.
+kit() {
+  RC=0
+  OUT=$(env -u CLAUDE_CODE_REMOTE -u DOLTHUB_CREDS_JWK -u DOLT_CREDS_JWK PATH="$E/bin:$PATH" \
+    BEADS_DATA_DIR="$E/data" BEADS_DETECT_RECHECK_SECS=0 BEADS_SYNC_INTERVAL=3600 \
+    BEADS_DOLT_INSTALL_DIR="$E/inst" BEADS_AIS_BIN="$E/ais" ${KIT_ENV:-} \
+    bash "$E/repo/.claude/beads/beads.sh" "$@" 2>&1 < "${KIT_STDIN:-/dev/null}") || RC=$?
+}
+kit_nothing_set_up() {
+  [ ! -s "$E/log/npm" ] || { echo "npm ran: $(cat "$E/log/npm")"; return 1; }
+  refute grep -q sql-server "$E/log/dolt" 2>/dev/null || { echo "a server was started"; return 1; }
+  [ ! -f "$E/data/sync-loop.pid" ] || { echo "a sync loop was started"; return 1; }
+  refute grep -q bootstrap "$E/log/bd" 2>/dev/null || { echo "bd bootstrap ran"; return 1; }
+}
+kit_cleanup() { pkill -f "$E/" 2>/dev/null || true; }
+
+test_beads_kit_no_hardcoded_pins() {
+  if grep -nE '[0-9]+\.[0-9]+\.[0-9]+"|[0-9a-f]{64}' "$KIT/beads.sh"; then echo "pins belong in versions.env"; return 1; fi
+}
+
+test_beads_kit_local_install_uses_the_pins() {
+  kit_env; echo 0.0.1 > "$E/bd.version"; echo 0.0.1 > "$E/dolt.version"
+  kit install
+  assert_contains "$(cat "$E/log/npm")" "npm install -g @beads/bd@9.9.9"
+  [ "$RC" != 0 ]; assert_contains "$OUT" "SHA-256 mismatch"; [ ! -e "$E/inst/dolt" ]
+}
+
+test_beads_kit_local_detect_and_foreign_processes() {
+  kit_env
+  kit detect; assert_eq "$OUT" local
+  echo 999991 > "$E/pgrep.dolt"
+  KIT_ENV="DOLTHUB_CREDS_JWK=x" kit setup
+  [ "$RC" != 0 ]; assert_contains "$OUT" FOREIGN; kit_nothing_set_up
+  rm "$E/pgrep.dolt"; echo 999993 > "$E/pgrep.bd.once"
+  kit detect; assert_eq "$(tail -n1 <<<"$OUT")" local
+  echo 999994 > "$E/pgrep.dolt"; echo 999994 > "$E/data/server.pid"
+  kit detect; assert_eq "$(tail -n1 <<<"$OUT")" local   # our own server isn't foreign
+}
+
+test_beads_kit_local_creds_never_print_the_key() {
+  kit_env
+  KIT_ENV='DOLTHUB_CREDS_JWK={"d":"SECRETD42"}' kit creds
+  assert_eq "$RC" 0
+  refute grep -q SECRETD42 <<<"$OUT$(cat "$E/log/dolt")"
+  grep -q SECRETD42 "$E/log/import.stdin"
+  kit_env; rm -f "$E/creds.ok"
+  KIT_ENV='DOLT_CREDS_JWK={"d":"OTHERNAME"}' kit creds        # ai-sandbox's variable name works too
+  assert_eq "$RC" 0; grep -q OTHERNAME "$E/log/import.stdin"
+  kit_env; kit creds
+  [ "$RC" != 0 ]; assert_contains "$OUT" "beads unavailable this session"
+}
+
+test_beads_kit_local_start_bootstraps_with_bd() {
+  kit_env; trap kit_cleanup RETURN
+  kit start
+  assert_eq "$RC" 0 "$OUT"
+  grep -q '^bd bootstrap --yes' "$E/log/bd"; refute grep -q ' clone' "$E/log/dolt"
+  tr '\0' ' ' < "/proc/$(cat "$E/data/server.pid")/cmdline" | grep -q 'sleep 300'   # the pid is the server's
+  : > "$E/log/bd"; kit start
+  assert_eq "$RC" 0; refute grep -q bootstrap "$E/log/bd"; assert_eq "$(grep -c sql-server "$E/log/dolt")" 1
+}
+
+test_beads_kit_local_sync_loop_runs_once() {
+  kit_env; trap kit_cleanup RETURN
+  kit sync-loop; local first; first=$(cat "$E/data/sync-loop.pid")
+  kit sync-loop; assert_contains "$OUT" "already running"; assert_eq "$(cat "$E/data/sync-loop.pid")" "$first"
+  for _ in 1 2 3 4 5 6 7 8 9 10; do [ -f "$E/repo/.beads/sync-loop.status" ] && break; sleep 0.5; done
+  grep -qE '^0 [0-9]+$' "$E/repo/.beads/sync-loop.status"
+}
+
+test_beads_kit_local_status_line() {
+  kit_env
+  echo "2 $(date +%s)" > "$E/repo/.beads/sync-loop.status"
+  kit status; assert_contains "$OUT" "ready=3 in_progress=1 last-sync=2"; assert_contains "$OUT" "MERGE CONFLICT"
+  echo "0 $(( $(date +%s) - 600 ))" > "$E/repo/.beads/sync-loop.status"
+  kit status; assert_contains "$OUT" STALE
+  echo 1.2.2 > "$E/bd.version"; : > "$E/log/bd"
+  kit status; assert_contains "$OUT" "UNAVAILABLE: bd 1.2.2 installed"; refute grep -q '^bd status' "$E/log/bd"
+}
+
+test_beads_kit_local_prepush_hook() {
+  kit_env
+  KIT_STDIN="$T/in"; printf '{"tool_input":{"command":"ls -la"}}' > "$KIT_STDIN"
+  kit prepush-hook; assert_eq "$RC" 0; refute grep -q '^bd sync' "$E/log/bd"
+  printf '{"tool_input":{"command":"git push -u origin x"}}' > "$KIT_STDIN"
+  kit prepush-hook; assert_eq "$RC" 0; grep -q '^bd sync' "$E/log/bd"
+  echo 2 > "$E/bd.sync.rc"
+  kit prepush-hook; assert_eq "$RC" 2; assert_contains "$OUT" "MERGE CONFLICT"
+  echo 3 > "$E/bd.sync.rc"
+  kit prepush-hook; assert_eq "$RC" 0; assert_contains "$OUT" transient
+}
+
+test_beads_kit_host_uses_the_shared_server() {
+  kit_env; kit_host
+  KIT_ENV="CLAUDE_CODE_REMOTE=true DOLTHUB_CREDS_JWK=x" kit setup
+  assert_eq "$RC" 0 "$OUT"; kit_nothing_set_up; [ ! -f "$E/log/clone" ]
+  assert_eq "$(stat -c %a "$E/repo/.beads")" 700
+  assert_eq "$(git -C "$E/repo" config beads.role)" maintainer
+  kit detect; assert_eq "$OUT" host
+  kit start; [ "$RC" != 0 ]; assert_contains "$OUT" "never run here"
+  # The hook needs no sync on the host.
+  KIT_STDIN="$T/in"; printf '{"tool_input":{"command":"git push"}}' > "$KIT_STDIN"
+  : > "$E/log/bd"; kit prepush-hook; assert_eq "$RC" 0; refute grep -q '^bd sync' "$E/log/bd"
+  # session-start hands the host address to the agent's shell and shows the queue.
+  : > "$T/envfile"; KIT_ENV="CLAUDE_ENV_FILE=$T/envfile" kit session-start
+  assert_contains "$(cat "$T/envfile")" "BEADS_DOLT_SERVER_HOST=127.0.1.1"; assert_contains "$OUT" ready-queue
+}
+
+test_beads_kit_host_clones_a_missing_database() {
+  kit_env; kit_host; touch "$E/db.missing"
+  kit setup
+  assert_eq "$RC" 0 "$OUT"; assert_eq "$(cat "$E/log/clone")" "clone testdb pid-1"; kit_nothing_set_up
+  kit_env; kit_host; touch "$E/db.missing" "$E/clone.fail"
+  kit setup
+  [ "$RC" != 0 ]; assert_contains "$OUT" "clone failed: no such database"; assert_contains "$OUT" beads-onboarding
+}
+
+test_beads_kit_host_stopped_on_purpose() {
+  kit_env; kit_host STOPPED; touch "$E/db.missing"
+  kit setup
+  [ "$RC" != 0 ]; assert_contains "$OUT" "STOPPED ON PURPOSE"; [ ! -f "$E/log/clone" ]; kit_nothing_set_up
+  kit status; assert_contains "$OUT" "UNAVAILABLE !! STOPPED ON PURPOSE"
+  kit session-start; assert_eq "$RC" 0   # a hook never fails the session
+}
+
+test_beads_kit_host_status_line() {
+  kit_env; kit_host; mkdir -p "$HOME/.local/state/ai-sandbox"
+  printf '{"failures": 0, "last_success": %s}' "$(( $(date +%s) - 20 ))" > "$HOME/.local/state/ai-sandbox/beads-sync.state"
+  kit status; assert_contains "$OUT" "ready=3 in_progress=1 host-sync ok"
+  echo 1.3.0 > "$E/bd.version"
+  kit status; assert_contains "$OUT" "the repo kit pins 9.9.9"
+}
+
+test_beads_repo_kit_installer() {
+  local r="$T/r" rk="$BEADS_MOD/bin/ai-sandbox-beads-repo-kit"
+  git init -q "$r"
+  export DOLTHUB_ACCOUNT=acct
+  # Without a database: refuses.
+  assert_fails "$rk" "$r"
+  # With one: writes everything, metadata in bd's format.
+  "$rk" "$r" my-db pid-9 > /dev/null
+  assert_eq "$(cat "$r/.beads/metadata.json")" $'{\n  "database": "dolt",\n  "backend": "dolt",\n  "dolt_mode": "server",\n  "dolt_database": "my-db",\n  "project_id": "pid-9"\n}'
+  [ -x "$r/.claude/beads/beads.sh" ]
+  assert_contains "$(cat "$r/.claude/beads/versions.env")" "BD_VERSION=\"$(python3 -c 'import tomli,sys; print(tomli.load(open(sys.argv[1],"rb"))["tools"]["bd"]["version"].lstrip("="))' "$REPO/versions.toml")\""
+  assert_contains "$(cat "$r/.beads/config.yaml")" 'remote: "https://doltremoteapi.dolthub.com/acct/my-db"'
+  grep -qxF sync-loop.status "$r/.beads/.gitignore"; grep -qxF '*.gate.lock*' "$r/.gitignore"
+  assert_contains "$(cat "$r/.claude/skills/beads/SKILL.md")" "Dolt database on DoltHub, \`my-db\`"
+  # Existing settings and skill text are kept; a second run changes nothing.
+  python3 - "$r/.claude/settings.json" <<'EOF'
+import json, sys
+s = json.load(open(sys.argv[1]))
+s['hooks']['SessionStart'].append({'hooks': [{'type': 'command', 'command': 'echo mine'}]})
+s['permissions']['allow'] = ['Bash(ls:*)']
+json.dump(s, open(sys.argv[1], 'w'), indent=2)
+EOF
+  printf '\nMy own rule.\n' >> "$r/.claude/skills/beads/SKILL.md"
+  sed -i 's/remote: .*/remote: "old"/' "$r/.beads/config.yaml"
+  "$rk" "$r" > /dev/null
+  local sum; sum=$(cd "$r" && find . -path ./.git -prune -o -type f -print0 | sort -z | xargs -0 sha256sum)
+  "$rk" "$r" > /dev/null
+  assert_eq "$(cd "$r" && find . -path ./.git -prune -o -type f -print0 | sort -z | xargs -0 sha256sum)" "$sum" "second run changed files"
+  local s; s=$(cat "$r/.claude/settings.json")
+  assert_contains "$s" "echo mine"; assert_contains "$s" "Bash(ls:*)"
+  assert_eq "$(grep -c 'beads.sh\\" session-start' <<<"$s")" 1
+  assert_contains "$(cat "$r/.claude/skills/beads/SKILL.md")" "My own rule."
+  assert_eq "$(grep -c 'beads-kit:begin' "$r/.claude/skills/beads/SKILL.md")" 1
+  assert_contains "$(cat "$r/.beads/config.yaml")" 'remote: "https://doltremoteapi.dolthub.com/acct/my-db"'
+  # A metadata.json naming another database is the repo's: refused.
+  assert_fails "$rk" "$r" other-db pid-9
 }
 
 # ------------------------------------------------------------------ main
