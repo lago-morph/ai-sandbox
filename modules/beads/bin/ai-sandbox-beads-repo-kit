@@ -1,0 +1,164 @@
+#!/usr/bin/env bash
+# Usage: ai-sandbox-beads-repo-kit REPO_DIR [DB PROJECT_ID]
+# Writes (or refreshes) the beads kit into a repository. With DB and PROJECT_ID (as printed by
+# ai-sandbox-beads-init or -clone) it writes .beads/metadata.json for that database; without them
+# the repo's .beads/metadata.json must already name its database in server mode. The kit makes the repo's beads work the same
+# way on this host and in a cloud sandbox (modules/beads/README.md, "The repo kit"):
+#   .claude/beads/beads.sh       setup, status and hooks for both environments
+#   .claude/beads/versions.env   bd and dolt pins, from versions.toml (the host's own pins)
+#   .claude/settings.json        env, hooks and deny rules merged in (other entries kept)
+#   .claude/skills/beads/SKILL.md  the managed block (text outside it is the repo's own)
+#   .beads/config.yaml           sync.remote = the DoltHub database
+#   .beads/.gitignore            bd's, plus the kit's runtime files
+#   .gitignore                   bd's files next to .beads/ (*.gate.lock*, .beads-credential-key)
+# Only writes files in REPO_DIR; commits nothing. Prints what changed. Safe to re-run (after a bd
+# or dolt upgrade, re-run it in every onboarded repo and commit the result).
+set -euo pipefail
+here=$(cd "$(dirname "$(readlink -f "$0")")" && pwd)
+if [ -z "${AI_SANDBOX_LIB:-}" ]; then
+  if [ -f "$here/../../../setup.sh" ]; then AI_SANDBOX_LIB=$(cd "$here/../../../lib" && pwd); else AI_SANDBOX_LIB=$HOME/.local/share/ai-sandbox/lib; fi
+fi
+# shellcheck source=../../../lib/common.sh
+source "$AI_SANDBOX_LIB/common.sh"
+if [ -d "$here/../repo-kit" ]; then KIT=$(cd "$here/../repo-kit" && pwd); else KIT=$AI_SANDBOX_SHARE/modules/beads/repo-kit; fi
+
+repo=${1:-}; want_db=${2:-}; want_pid=${3:-}
+usage="usage: ai-sandbox-beads-repo-kit REPO_DIR [DB PROJECT_ID]"
+[ -n "$repo" ] && [ -d "$repo" ] || die "$usage"
+[ -z "$want_db" ] || [ -n "$want_pid" ] || die "$usage"
+repo=$(cd "$repo" && git rev-parse --show-toplevel 2>/dev/null) || die "$1 isn't a git checkout"
+meta=$repo/.beads/metadata.json
+if [ -n "$want_db" ] && [ -f "$meta" ]; then
+  python3 -c 'import json,sys; m=json.load(open(sys.argv[1])); sys.exit(0 if (m.get("dolt_mode"), m.get("dolt_database"), m.get("project_id")) == ("server", sys.argv[2], sys.argv[3]) else 1)' "$meta" "$want_db" "$want_pid" ||
+    die "$meta exists and names another database or project id; it's the repo's file: change it by hand if that's intended"
+fi
+mkdir -p "$repo/.beads"
+# bd's own format (2-space indent, this key order, no final newline): `bd bootstrap` rewrites the
+# file that way, so anything else shows up as a diff in every cloud session.
+python3 - "$meta" "$want_db" "$want_pid" <<'EOF'
+import json, os, sys
+path, db, pid = sys.argv[1:4]
+m = json.load(open(path)) if os.path.exists(path) else {}
+if db:
+    m.update({'database': 'dolt', 'backend': 'dolt', 'dolt_mode': 'server', 'dolt_database': db, 'project_id': pid})
+if m:
+    order = ['database', 'backend', 'dolt_mode', 'dolt_database', 'project_id']
+    out = {k: m[k] for k in order if k in m}
+    out.update({k: v for k, v in m.items() if k not in out})
+    open(path, 'w').write(json.dumps(out, indent=2))
+EOF
+[ -f "$meta" ] || die "$meta is missing: onboard the repo first (beads-onboarding skill, step 6)"
+read -r mode db pid < <(python3 -c 'import json,sys; m=json.load(open(sys.argv[1])); print(m.get("dolt_mode","-"), m.get("dolt_database","-"), m.get("project_id","-"))' "$meta")
+[ "$mode" = server ] && [ "$db" != - ] || die "$meta doesn't say server mode with a database (dolt_mode=$mode, dolt_database=$db)"
+[ "$pid" != - ] || die "$meta has no project_id (onboarding step 6)"
+if [ -z "${DOLTHUB_ACCOUNT:-}" ]; then config_require; secrets_init; fi
+account=$(cred_get DOLTHUB_ACCOUNT dolthub-account) ||
+  die "no DoltHub account: set DOLTHUB_ACCOUNT or store it with ai-sandbox-secret set dolthub-account"
+url="https://doltremoteapi.dolthub.com/$account/$db"
+
+mkdir -p "$repo/.claude/beads" "$repo/.claude/skills/beads"
+install -m 755 "$KIT/beads.sh" "$repo/.claude/beads/beads.sh"
+install -m 644 "$KIT/README.md" "$repo/.claude/beads/README.md"
+
+python3 - "$AI_SANDBOX_VERSIONS" "$repo/.claude/beads/versions.env" <<'EOF'
+import re, sys
+try:
+    import tomli
+except ImportError:
+    sys.exit("python3-tomli is missing (setup's packages step installs it)")
+d = tomli.load(open(sys.argv[1], 'rb'))['tools']
+ver = lambda t: re.sub(r'^==', '', d[t]['version']).strip()
+with open(sys.argv[2], 'w') as f:
+    f.write('# Written by ai-sandbox-beads-repo-kit from ai-sandbox versions.toml: the bd and dolt the\n'
+            '# ai-sandbox host runs. Every place that opens the database must run the same bd. Don\'t edit;\n'
+            '# re-run the kit after an upgrade.\n')
+    f.write(f'BD_VERSION="{ver("bd")}"\nDOLT_VERSION="{ver("dolt")}"\n'
+            f'DOLT_SHA256="{d["dolt"]["sha256"]["linux-amd64"]}"\n')
+EOF
+
+# .beads/config.yaml: sync.remote is what `bd bootstrap` clones from in a cloud sandbox.
+python3 - "$repo/.beads/config.yaml" "$url" <<'EOF'
+import os, re, sys
+path, url = sys.argv[1], sys.argv[2]
+text = open(path).read() if os.path.exists(path) else ''
+line = f'    remote: "{url}"'
+if re.search(r'(?m)^sync:\s*$', text):
+    if re.search(r'(?m)^sync:\s*\n(?:[ \t]+.*\n)*?[ \t]+remote:.*$', text):
+        text = re.sub(r'(?m)^([ \t]+)remote:.*$', lambda m: line, text, count=1)
+    else:
+        text = re.sub(r'(?m)^sync:\s*$', 'sync:\n' + line, text, count=1)
+else:
+    text = (text.rstrip('\n') + '\n\n' if text.strip() else '') + 'sync:\n' + line + '\n'
+open(path, 'w').write(text)
+EOF
+
+gi=$repo/.beads/.gitignore
+[ -f "$gi" ] || cp "$KIT/beads-gitignore" "$gi"
+for pat in .env sync-loop.status; do grep -qxF "$pat" "$gi" || printf '%s\n' "$pat" >> "$gi"; done
+# bd 1.3.4 also leaves files next to .beads/ (a gate lock beside the directory, its credential key).
+rgi=$repo/.gitignore
+for pat in '*.gate.lock*' .beads-credential-key; do
+  grep -qxF -- "$pat" "$rgi" 2>/dev/null || {
+    grep -qxF '# beads (bd) runtime files' "$rgi" 2>/dev/null || printf '%s# beads (bd) runtime files\n' "$( [ -s "$rgi" ] && echo)" >> "$rgi"
+    printf '%s\n' "$pat" >> "$rgi"
+  }
+done
+
+python3 - "$repo/.claude/settings.json" <<'EOF'
+import json, os, sys
+path = sys.argv[1]
+s = json.load(open(path)) if os.path.exists(path) else {}
+KIT = '.claude/beads/beads.sh'
+def cmd(sub): return f'bash "$CLAUDE_PROJECT_DIR/{KIT}" {sub}'
+s.setdefault('env', {}).update({'BEADS_DOLT_SERVER_MODE': '1', 'BEADS_DOLT_AUTO_START': '0', 'BD_NO_REMOTE_ADOPT': '1'})
+hooks = s.setdefault('hooks', {})
+for event in list(hooks):
+    groups = []
+    for g in hooks[event]:
+        g = dict(g)
+        g['hooks'] = [h for h in g.get('hooks', []) if KIT not in h.get('command', '')]
+        if g['hooks']:
+            groups.append(g)
+    hooks[event] = groups
+# In a cloud sandbox session-start installs bd and dolt and clones the database: allow it time.
+hooks.setdefault('SessionStart', []).insert(0, {'hooks': [{'type': 'command', 'command': cmd('session-start'), 'timeout': 600}]})
+hooks.setdefault('UserPromptSubmit', []).append({'hooks': [{'type': 'command', 'command': cmd('status')}]})
+hooks.setdefault('PreToolUse', []).append({'matcher': 'Bash', 'hooks': [{'type': 'command', 'command': cmd('prepush-hook')}]})
+deny = s.setdefault('permissions', {}).setdefault('deny', [])
+for r in ['Bash(bd init:*)', 'Bash(bd bootstrap:*)', 'Bash(bd sync:*)', 'Bash(bd dolt start:*)',
+          'Bash(bd dolt stop:*)', 'Bash(bd dolt killall:*)', 'Bash(bd dolt push:*)', 'Bash(bd dolt pull:*)',
+          'Bash(bd doctor --fix:*)', 'Bash(bd migrate:*)', 'Bash(dolt sql-server:*)', 'Bash(dolt clone:*)']:
+    if r not in deny:
+        deny.append(r)
+with open(path, 'w') as f:
+    json.dump(s, f, indent=2)
+    f.write('\n')
+EOF
+
+python3 - "$repo/.claude/skills/beads/SKILL.md" "$KIT/skill-block.md" "$db" <<'EOF'
+import os, re, sys
+path, blockfile, db = sys.argv[1], sys.argv[2], sys.argv[3]
+block = open(blockfile).read().replace('@DB@', db).rstrip('\n')
+BEGIN, END = '<!-- beads-kit:begin', '<!-- beads-kit:end -->'
+if os.path.exists(path):
+    text = open(path).read()
+    if BEGIN in text and END in text:
+        text = re.sub(re.escape(BEGIN) + r'.*?' + re.escape(END), lambda m: block, text, count=1, flags=re.S)
+    else:
+        # After the frontmatter and the first H1, if there is one.
+        m = re.match(r'(---\n.*?\n---\n)?\s*(# [^\n]*\n)?', text, re.S)
+        head = (m.group(1) or '') + ('\n' + m.group(2) if m.group(2) else '')
+        text = head + '\n' + block + '\n\n' + text[m.end():].lstrip('\n')
+else:
+    text = ('---\nname: beads\ndescription: >-\n  How this repository tracks work in beads (bd): how bd reaches its database\n'
+            '  on an ai-sandbox host and in a cloud sandbox, what the hooks already do, what\n'
+            '  never to run, and what to do when beads is unavailable. Trigger phrases: "bd ready",\n'
+            '  "claim a bead", "close the bead", "add a task", "what\'s next", "beads unavailable".\n---\n\n'
+            '# beads in this repository\n\n' + block + '\n\n## This repository\n\n'
+            '(Repo-specific rules for using beads go here, below the managed block.)\n')
+open(path, 'w').write(text)
+EOF
+
+echo "beads kit written into $repo (database $db, DoltHub $account/$db):"
+git -C "$repo" status --porcelain -- .claude/beads .claude/settings.json .claude/skills/beads .beads .gitignore | sed 's/^/  /'
+echo "commit these files in the repo (a PR); they make beads work in a cloud sandbox too."
