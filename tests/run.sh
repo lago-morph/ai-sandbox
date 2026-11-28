@@ -946,7 +946,11 @@ case "\$1" in
   status) [ -f "$E/db.missing" ] && { echo "Error: database not found" >&2; exit 1; }
           echo '{"summary":{"ready_issues": 3, "in_progress_issues": 1}}';;
   sync) exit \$(cat "$E/bd.sync.rc" 2>/dev/null || echo 0);;
-  bootstrap) rm -f "$E/db.missing"; mkdir -p "$E/data/testdb";;
+  bootstrap) # like bd 1.3.4: no port from env, user config or .beads/dolt-server.port => port 0
+             if [ -z "\${BEADS_DOLT_SERVER_PORT:-}" ] && [ ! -s .beads/dolt-server.port ]; then
+               echo "Error: failed to reconcile shared-server metadata: dial tcp 127.0.0.1:0: connect: connection refused" >&2; exit 1
+             fi
+             rm -f "$E/db.missing"; mkdir -p "$E/data/testdb";;
   ready) echo "ready-queue";;
 esac
 exit 0
@@ -1034,6 +1038,7 @@ test_beads_kit_local_start_bootstraps_with_bd() {
   kit start
   assert_eq "$RC" 0 "$OUT"
   grep -q '^bd bootstrap --yes' "$E/log/bd"; refute grep -q ' clone' "$E/log/dolt"
+  assert_eq "$(cat "$E/repo/.beads/dolt-server.port")" 3307   # bd's port for bootstrap and the agent's bd
   tr '\0' ' ' < "/proc/$(cat "$E/data/server.pid")/cmdline" | grep -q 'sleep 300'   # the pid is the server's
   : > "$E/log/bd"; kit start
   assert_eq "$RC" 0; refute grep -q bootstrap "$E/log/bd"; assert_eq "$(grep -c sql-server "$E/log/dolt")" 1
@@ -1110,6 +1115,16 @@ test_beads_kit_host_status_line() {
   kit status; assert_contains "$OUT" "the repo kit pins 9.9.9"
 }
 
+test_beads_kit_session_start_failure_is_visible() {
+  # A SessionStart hook's stdout is all the session sees: a failed setup must say why there.
+  kit_env; echo 999991 > "$E/pgrep.dolt"   # a foreign dolt: setup refuses
+  local stdout; stdout=$(env -u CLAUDE_CODE_REMOTE PATH="$E/bin:$PATH" BEADS_DATA_DIR="$E/data" \
+    BEADS_DETECT_RECHECK_SECS=0 BEADS_AIS_BIN="$E/ais" DOLTHUB_CREDS_JWK=x \
+    bash "$E/repo/.claude/beads/beads.sh" session-start 2>/dev/null)
+  assert_contains "$stdout" "beads: setup FAILED"; assert_contains "$stdout" FOREIGN
+  assert_contains "$stdout" "beads.sh diagnose"
+}
+
 test_beads_kit_diagnose() {
   # Read-only in both environments: starts and installs nothing, never prints the key, and every
   # section prints something.
@@ -1161,6 +1176,7 @@ EOF
   assert_eq "$(cd "$r" && find . -path ./.git -prune -o -type f -print0 | sort -z | xargs -0 sha256sum)" "$sum" "second run changed files"
   local s; s=$(cat "$r/.claude/settings.json")
   assert_contains "$s" "echo mine"; assert_contains "$s" "Bash(ls:*)"
+  assert_contains "$s" "Bash(bash .claude/beads/beads.sh:*)"   # auto mode mustn't block recovery
   assert_eq "$(grep -c 'beads.sh\\" session-start' <<<"$s")" 1
   assert_contains "$(cat "$r/.claude/skills/beads/SKILL.md")" "My own rule."
   assert_eq "$(grep -c 'beads-kit:begin' "$r/.claude/skills/beads/SKILL.md")" 1
