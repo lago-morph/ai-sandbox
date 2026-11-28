@@ -32,6 +32,8 @@ SOFT = re.compile(
     r'connection refused|connect: |dial tcp|no such host|i/o timeout|timed? ?out|deadline exceeded|'
     r'temporary failure|network is unreachable|no route to host|connection reset|broken pipe|'
     r'tls handshake|unexpected eof|\b50[0234]\b|service unavailable|bad gateway|internal server error|'
+    # gRPC's Unavailable (DoltHub's load balancer between backends: "no healthy upstream").
+    r'code = unavailable|no healthy upstream|'
     r'uncommitted changes|local changes|non-fast-forward|target .*updated|stale|try again',
     re.I)
 

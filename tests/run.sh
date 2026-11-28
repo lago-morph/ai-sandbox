@@ -730,6 +730,7 @@ import beads_sync as b
 assert b.classify('dial tcp 127.0.1.1:3307: connect: connection refused') == 'soft'
 assert b.classify('rpc error: code = Unavailable desc = 503 Service Unavailable') == 'soft'
 assert b.classify('Error 1105: ! [rejected] main -> main (non-fast-forward)') == 'soft'
+assert b.classify("Error 1105 (HY000): could not access dolt url 'https://doltremoteapi.dolthub.com/a/b': rpc error: code = Unavailable desc = no healthy upstream") == 'soft'  # 2026-11-28 11:15
 assert b.classify('permission denied: unauthenticated') == 'hard'
 assert b.classify('repository not found') == 'hard'
 assert b.classify('something nobody expected') == 'hard'
@@ -973,7 +974,7 @@ kit() {
   RC=0
   OUT=$(env -u CLAUDE_CODE_REMOTE -u DOLTHUB_CREDS_JWK -u DOLT_CREDS_JWK PATH="$E/bin:$PATH" \
     BEADS_DATA_DIR="$E/data" BEADS_DETECT_RECHECK_SECS=0 BEADS_SYNC_INTERVAL=3600 \
-    BEADS_DOLT_INSTALL_DIR="$E/inst" BEADS_AIS_BIN="$E/ais" ${KIT_ENV:-} \
+    BEADS_DOLT_INSTALL_DIR="$E/inst" BEADS_AIS_BIN="$E/ais" BEADS_DIAG_HOSTS= ${KIT_ENV:-} \
     bash "$E/repo/.claude/beads/beads.sh" "$@" 2>&1 < "${KIT_STDIN:-/dev/null}") || RC=$?
 }
 kit_nothing_set_up() {
@@ -1099,6 +1100,27 @@ test_beads_kit_host_status_line() {
   kit status; assert_contains "$OUT" "ready=3 in_progress=1 host-sync ok"
   echo 1.3.0 > "$E/bd.version"
   kit status; assert_contains "$OUT" "the repo kit pins 9.9.9"
+}
+
+test_beads_kit_diagnose() {
+  # Read-only in both environments: starts and installs nothing, never prints the key, and every
+  # section prints something.
+  kit_env; trap kit_cleanup RETURN
+  KIT_ENV='DOLTHUB_CREDS_JWK={"d":"SECRETDIAG"}' kit diagnose
+  assert_eq "$RC" 0 "$OUT"; kit_nothing_set_up
+  refute grep -q SECRETDIAG <<<"$OUT"
+  assert_contains "$OUT" "environment local"; assert_contains "$OUT" "DoltHub key in env: yes"
+  assert_contains "$OUT" "sync loop pid none: NOT RUNNING"
+  assert_contains "$OUT" "data dir $E/data/testdb: MISSING"
+  assert_contains "$(sed -n '/== local: last sync/,/^$/p' <<<"$OUT")" NONE
+  echo "2 $(date +%s)" > "$E/repo/.beads/sync-loop.status"
+  kit diagnose; assert_contains "$OUT" "code 2 (MERGE CONFLICT, nothing pushed)"
+  assert_contains "$OUT" "DoltHub key in env: NO"
+  kit_env; kit_host
+  kit diagnose
+  assert_eq "$RC" 0 "$OUT"; kit_nothing_set_up
+  assert_contains "$OUT" "environment host"; assert_contains "$OUT" "== host: ai-sandbox-beads-status"
+  refute grep -q "== local:" <<<"$OUT"
 }
 
 test_beads_repo_kit_installer() {
