@@ -1,0 +1,7 @@
+{
+  "database": "dolt",
+  "backend": "dolt",
+  "dolt_mode": "server",
+  "dolt_database": "ai-sandbox",
+  "project_id": "e7d13276-f8c9-458f-a7bc-959e59421495"
+}
