@@ -1,3 +1,6 @@
 # Python bytecode (the tests import modules/beads/lib/beads_sync.py)
 __pycache__/
 *.pyc
+# beads (bd) runtime files
+*.gate.lock*
+.beads-credential-key
