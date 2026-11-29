@@ -1,0 +1,14 @@
+#!/usr/bin/env bash
+# Usage: ai-sandbox-kind-image
+# Prints the node image every kind cluster on this host is created with (pinned, with its digest,
+# in versions.toml): kind create cluster --name <repo>-<name> --image "$(ai-sandbox-kind-image)"
+set -euo pipefail
+here=$(cd "$(dirname "$(readlink -f "$0")")" && pwd)
+if [ -z "${AI_SANDBOX_LIB:-}" ]; then
+  if [ -f "$here/../../../setup.sh" ]; then AI_SANDBOX_LIB=$(cd "$here/../../../lib" && pwd); else AI_SANDBOX_LIB=$HOME/.local/share/ai-sandbox/lib; fi
+fi
+# shellcheck source=../../../lib/common.sh
+source "$AI_SANDBOX_LIB/common.sh"
+# shellcheck source=../../../lib/modules.sh
+source "$AI_SANDBOX_LIB/modules.sh"
+versions_py tool kind node_image || die "versions.toml has no node_image for kind"

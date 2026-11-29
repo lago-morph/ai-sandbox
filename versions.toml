@@ -6,6 +6,7 @@
 #   url:<template>         sha256.<platform>                     pinned "==X"
 #   npm:<package> / pypi:<package>   version_cmd (optional)      pinned "==X"
 #   system                 version_cmd (optional)                minimum ">=X" (distro package)
+#   any tool: node_image = "<image>:<tag>@sha256:<digest>" (kind: the image clusters use)
 # Versions: "==X", ">=X", "<X", joined by "," (Python specifier syntax, that subset only).
 
 [tools.git]
@@ -50,3 +51,46 @@ asset     = "beads_{version}_{platform}.tar.gz"
 platforms = { linux-amd64 = "linux_amd64", linux-arm64 = "linux_arm64" }
 sha256.linux-amd64 = "175c26904bde3ff9168d2282ff6b56f17b17f60c22fa5acb3dacc9fb3465303a"
 sha256.linux-arm64 = "f4ee6eb3ec79bb2d7eb9d717c73efbcb6fa763cc70f726b4d055b72afdd68ad5"
+
+# ---------------------------------------------------------------- docker (modules/docker/README.md)
+
+[modules.docker]
+description = "The host's Docker engine (checked, never installed or started by setup)"
+requires    = []
+
+# Minimum: what an up-to-date Ubuntu 24.04 (noble-updates) and 22.04 ship, 29.1.3 (2026-11-28).
+[tools.docker]
+module      = "docker"
+version     = ">=29.1"
+source      = "system"
+
+# ---------------------------------------------------------------- tools (modules/tools/README.md)
+
+[modules.tools]
+description = "Shared CLI tools every repo uses at one version (kubectl)"
+requires    = []
+
+[tools.kubectl]
+module    = "tools"
+version   = "==1.37.3"
+source    = "url:https://dl.k8s.io/release/v{version}/bin/linux/{platform}/kubectl"
+platforms = { linux-amd64 = "amd64", linux-arm64 = "arm64" }
+sha256.linux-amd64 = "9a1b55af2795b25dd288dbef62387db9b5530087ab918d28c6ad067f2e3cb07c"
+sha256.linux-arm64 = "da160b41491cc5c5e575d78bb665810fb900f70fad666d834094b24ec56d304f"
+
+# ---------------------------------------------------------------- kind (modules/kind/README.md)
+
+[modules.kind]
+description = "kind (Kubernetes in Docker) and its pinned node image; clusters belong to repos"
+requires    = ["docker", "tools"]
+
+# node_image: the image every cluster is created with (Kubernetes 1.37.0, built for this kind
+# release; the digest is required, per the kind release notes).
+[tools.kind]
+module     = "kind"
+version    = "==0.33.0"
+source     = "github:kubernetes-sigs/kind"
+asset      = "kind-{platform}"
+node_image = "kindest/node:v1.37.0@sha256:a1ed56cfb0e7b93589bdf97c8cd566405a265939e3620fc4f5de89adff580ae5"
+sha256.linux-amd64 = "aee6151561422756b764a4ae28e7f44cda5af5a9eead3cc9985112b1de8d8e0d"
+sha256.linux-arm64 = "20022bee6cfcd5086cb7234d218e3454e6090022f2a8f55d1fa7fcf42c3867a2"

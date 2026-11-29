@@ -1195,6 +1195,90 @@ EOF
   assert_eq "$(tail -n 1 <<<"$sk")" "Our rules."
 }
 
+# ------------------------------------------------------------------ docker, tools, kind modules
+
+use_repo_modules() {
+  # shellcheck source=../lib/common.sh
+  source "$AI_SANDBOX_LIB/common.sh"
+  # shellcheck source=../lib/modules.sh
+  source "$AI_SANDBOX_LIB/modules.sh"
+}
+
+test_versions_node_image() {
+  use_repo_modules
+  assert_contains "$(versions_py tool kind node_image)" "kindest/node:v1.37.0@sha256:"
+  assert_eq "$("$REPO/modules/kind/bin/ai-sandbox-kind-image")" "$(versions_py tool kind node_image)"
+  assert_fails versions_py tool kubectl node_image
+  local v out
+  v=$(toml <<'X'
+[tools.k]
+module = "base"
+version = ">=1"
+source = "system"
+node_image = "kindest/node:v1.37.0"
+X
+)
+  out=$(python3 "$REPO/lib/versions.py" "$v" validate) && { echo "an image without a digest should be invalid"; return 1; }
+  assert_contains "$out" "[tools.k]: node_image must be <image>:<tag>@sha256:<digest>"
+}
+
+test_module_path_check() {
+  use_repo_modules
+  export AI_SANDBOX_PLATFORM=linux-amd64
+  mkdir -p "$T/other" "$AI_SANDBOX_BIN" "$AI_SANDBOX_SHARE/opt/kubectl/1.37.3"
+  export PATH="$AI_SANDBOX_BIN:$T/other:/usr/bin:/bin"   # not the real host's /usr/local/bin
+  printf '#!/bin/sh\n' > "$AI_SANDBOX_SHARE/opt/kubectl/1.37.3/kubectl"; chmod +x "$AI_SANDBOX_SHARE/opt/kubectl/1.37.3/kubectl"
+  ln -s "$AI_SANDBOX_SHARE/opt/kubectl/1.37.3/kubectl" "$AI_SANDBOX_BIN/kubectl"
+  local out; out=$(module_path_check tools) || { echo "only the managed link: should pass: $out"; return 1; }
+  cp "$AI_SANDBOX_BIN/kubectl" "$T/other/kubectl"
+  out=$(module_path_check tools) && { echo "a second kubectl on PATH should fail"; return 1; }
+  assert_contains "$out" "another kubectl at $T/other/kubectl"
+  export AI_SANDBOX_MODULE=tools
+  # shellcheck source=../modules/tools/steps/10-path.sh
+  ! ( source "$REPO/modules/tools/steps/10-path.sh"; check ) 2>/dev/null
+  # shellcheck source=../modules/tools/steps/10-path.sh
+  out=$( (source "$REPO/modules/tools/steps/10-path.sh"; apply) 2>&1) && { echo "apply should stop"; return 1; }
+  assert_contains "$out" "modules/tools/README.md#installing"
+  rm "$T/other/kubectl" "$AI_SANDBOX_BIN/kubectl"; cp "$AI_SANDBOX_SHARE/opt/kubectl/1.37.3/kubectl" "$AI_SANDBOX_BIN/kubectl"
+  out=$(module_path_check tools) && { echo "a plain file in place of the link should fail"; return 1; }
+  assert_contains "$out" "another kubectl at $AI_SANDBOX_BIN/kubectl"
+}
+
+test_kind_inotify_step() {
+  use_repo_modules
+  export KIND_SYSCTL_FILE="$T/60-inotify-kind.conf" KIND_INOTIFY_PROC="$T/max_user_instances"
+  export AI_SANDBOX_MODULE_DIR="$REPO/modules/kind"
+  echo 128 > "$KIND_INOTIFY_PROC"
+  # shellcheck source=../modules/kind/steps/20-inotify.sh
+  local out; out=$( (source "$REPO/modules/kind/steps/20-inotify.sh"; check) 2>&1) && { echo "should need work"; return 1; }
+  assert_contains "$out" "$KIND_SYSCTL_FILE is missing or differs"
+  assert_contains "$out" "fs.inotify.max_user_instances is 128, kind needs >= 512"
+  cp "$REPO/modules/kind/templates/sysctl/60-inotify-kind.conf" "$KIND_SYSCTL_FILE"; echo 512 > "$KIND_INOTIFY_PROC"
+  # shellcheck source=../modules/kind/steps/20-inotify.sh
+  ( source "$REPO/modules/kind/steps/20-inotify.sh"; check )
+  # systemd-sysctl rejects trailing comments: the setting stands alone on its line.
+  assert_eq "$(grep -v '^#' "$KIND_SYSCTL_FILE")" "fs.inotify.max_user_instances = 512"
+}
+
+test_kind_modules_install_skill_and_lines() {
+  use_repo_modules
+  local out
+  ai-sandbox-init-config "AI_SANDBOX_MODULES=docker tools kind" >/dev/null; config_load
+  modules_preflight
+  export AI_SANDBOX_MODULES="kind"
+  out=$( (modules_preflight) 2>&1) && { echo "kind without docker and tools should fail"; return 1; }
+  assert_contains "$out" "module 'kind' requires module 'docker'"
+  export AI_SANDBOX_MODULES="docker tools kind"
+  ( source "$REPO/lib/steps/35-modules.sh"; apply; check )
+  assert_contains "$(cat "$HOME/.claude/skills/kind/SKILL.md")" "name: kind"
+  [ -x "$AI_SANDBOX_BIN/ai-sandbox-kind-status" ] && [ -x "$AI_SANDBOX_BIN/ai-sandbox-kind-image" ]
+  [ -x "$AI_SANDBOX_BIN/ai-sandbox-docker-status" ] && [ -x "$AI_SANDBOX_BIN/ai-sandbox-tools-status" ]
+  local md; md=$(modules_claude_md)
+  assert_contains "$md" "**Docker on this host.**"
+  assert_contains "$md" "**Shared CLI tools on this host (kubectl).**"
+  assert_contains "$md" "read the \`kind\` skill"
+}
+
 # ------------------------------------------------------------------ main
 
 tests=$(declare -F | awk '{print $3}' | grep '^test_')

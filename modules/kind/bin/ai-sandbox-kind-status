@@ -1,0 +1,26 @@
+#!/usr/bin/env bash
+# Usage: ai-sandbox-kind-status
+# Can sessions use kind here? kind at its pin and the only copy on PATH, inotify raised, Docker
+# answering; then the clusters that exist (modules/kind/README.md, "Troubleshooting").
+# Exit 0 healthy, 1 not.
+set -uo pipefail
+here=$(cd "$(dirname "$(readlink -f "$0")")" && pwd)
+if [ -z "${AI_SANDBOX_LIB:-}" ]; then
+  if [ -f "$here/../../../setup.sh" ]; then AI_SANDBOX_LIB=$(cd "$here/../../../lib" && pwd); else AI_SANDBOX_LIB=$HOME/.local/share/ai-sandbox/lib; fi
+fi
+# shellcheck source=../../../lib/common.sh
+source "$AI_SANDBOX_LIB/common.sh"
+# shellcheck source=../../../lib/modules.sh
+source "$AI_SANDBOX_LIB/modules.sh"
+KIND_INOTIFY_PROC=${KIND_INOTIFY_PROC:-/proc/sys/fs/inotify/max_user_instances}
+problems=()
+tools=$(versions_py check kind) || problems+=("$(grep -v '^ok ' <<<"$tools")")
+path=$(module_path_check kind) || problems+=("$path")
+n=$(cat "$KIND_INOTIFY_PROC" 2>/dev/null || echo 0)
+[ "$n" -ge 512 ] || problems+=("fs.inotify.max_user_instances is $n, kind needs >= 512: run setup")
+timeout 5 docker info >/dev/null 2>&1 || problems+=("Docker doesn't answer: see ai-sandbox-docker-status")
+if [ ${#problems[@]} != 0 ]; then
+  echo "kind can't be used yet"; printf '%s\n' "${problems[@]}" | sed 's/^/  /'; exit 1
+fi
+clusters=$(timeout 5 kind get clusters 2>/dev/null | grep -v '^No kind clusters' | paste -sd' ' -)
+echo "$(sed 's/^ok //' <<<"$tools"), clusters: ${clusters:-none}"

@@ -110,3 +110,20 @@ modules_settings_fragments() {
   done
   return 0
 }
+
+# module_path_check MODULE: every downloaded (github/url) tool of MODULE is the only one of its
+# name on PATH, and it is ai-sandbox's link in AI_SANDBOX_BIN. Prints one line per other copy
+# (e.g. a hand-installed /usr/local/bin/kubectl, which another repo's script may also overwrite);
+# exit 1 if there is any.
+module_path_check() {
+  local m=$1 t p ok=0
+  for t in $(versions_py tools "$m"); do
+    case "$(versions_py tool "$t" source)" in github:*|url:*) ;; *) continue ;; esac
+    while read -r p; do
+      [ -n "$p" ] || continue
+      [ "$(readlink -f "$p")" = "$(readlink -f "$AI_SANDBOX_BIN/$t")" ] && [ -L "$AI_SANDBOX_BIN/$t" ] && continue
+      echo "another $t at $p (only $AI_SANDBOX_BIN/$t, managed by ai-sandbox, may be on PATH)"; ok=1
+    done < <(type -aP "$t" 2>/dev/null | awk '!seen[$0]++')
+  done
+  return $ok
+}

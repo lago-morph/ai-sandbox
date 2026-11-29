@@ -246,8 +246,17 @@ denied. ScheduleWakeup (only used by `/loop`) was added to the list after that t
 > tested: long network outages and sleep/wake for real, a VM restart, other hosts, a cloud sandbox.
 > See [the pilot](modules/beads/README.md#pilot).
 
-A module owns one set of shared software. The first is **beads**: a shared Dolt server for `bd`,
-synced with DoltHub ([modules/beads/README.md](modules/beads/README.md)).
+A module owns one set of shared software:
+
+- **beads**: a shared Dolt server for `bd`, synced with DoltHub ([modules/beads/README.md](modules/beads/README.md)).
+- **docker**: checks the host's Docker engine (at least the version versions.toml asks for) and
+  that the user can reach it; never installs or starts it ([modules/docker/README.md](modules/docker/README.md)).
+- **tools**: shared CLI tools at one pinned version; today kubectl ([modules/tools/README.md](modules/tools/README.md)).
+- **kind**: kind and its pinned Kubernetes 1.37 node image, the inotify limit kind needs, and the
+  `kind` skill for sessions; requires docker and tools. Clusters belong to repos
+  ([modules/kind/README.md](modules/kind/README.md)).
+
+> **Untested:** docker, tools and kind have only run in the unit tests, not on a real host yet.
 The design is in [modules/README.md](modules/README.md). In short:
 
 - [`versions.toml`](versions.toml) lists every module and the version of every tool ai-sandbox
