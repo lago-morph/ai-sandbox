@@ -1,0 +1,3 @@
+# Python bytecode (the tests import modules/beads/lib/beads_sync.py)
+__pycache__/
+*.pyc

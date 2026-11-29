@@ -1,7 +1,9 @@
-# The beads module (design)
+# The beads module
 
-Status: **design, not implemented.** Anything marked *pilot* is an assumption until the
-[pilot](#pilot) passes on this host.
+Status: **implemented and in use** on the laptop host (2026-11-28): the shared server and sync,
+onboarding (`ai-sandbox-beads-init`, `-clone`, `-repo-kit`), and the repo kit in cloud sandboxes.
+Passed: the [pilot](#pilot) (2026-11-27); the kit's cloud/host round trip in k8s-platform and
+craigslist; onboarding a new repo (kagent-collab) by request from a terminal session.
 
 ## Goal
 
@@ -467,8 +469,9 @@ halts this host's sync, as above.
 
 Tested: the kit's unit tests (`tests/run.sh`, `test_beads_kit_*`), and on the laptop: onboarding
 `craigslist` from nothing, a worktree, and re-cloning the database after it was dropped
-(2026-11-28). The cloud half (`local` mode) is **untested in a real cloud sandbox** with this kit; it
-is the same code k8s-platform ran there since its PR #300.
+(2026-11-28). The cloud half (`local` mode) passed a round trip in real cloud sandboxes on
+2026-11-28 (k8s-platform kp-vie.1, craigslist cl-563): cloud write, the server and sync loop
+alive several turns later, then the writes arriving on this host with no halt, and back.
 
 ## Installing
 
