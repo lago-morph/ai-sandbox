@@ -256,7 +256,8 @@ A module owns one set of shared software:
   `kind` skill for sessions; requires docker and tools. Clusters belong to repos
   ([modules/kind/README.md](modules/kind/README.md)).
 
-> **Untested:** docker, tools and kind have only run in the unit tests, not on a real host yet.
+> **Partly tested:** docker, tools and kind ran on the laptop (WSL2, Ubuntu 26.04) on 2026-11-29,
+> including a kind cluster on the pinned image; not yet on any other host.
 The design is in [modules/README.md](modules/README.md). In short:
 
 - [`versions.toml`](versions.toml) lists every module and the version of every tool ai-sandbox

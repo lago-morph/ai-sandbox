@@ -5,7 +5,8 @@ The host's Docker engine, which kind (and anything else that needs containers) u
 owner's to maintain. On the laptop host it is Ubuntu's `docker.io` package, run by systemd (not
 Docker Desktop's WSL integration).
 
-Status: **untested on a real host** (written 2026-11-28).
+Status: **ran on the laptop host** (WSL2, Ubuntu 26.04.1, docker.io 29.1.3) on 2026-11-29. The
+"Docker Desktop" and "daemon down" paths are untested.
 
 ## Troubleshooting
 

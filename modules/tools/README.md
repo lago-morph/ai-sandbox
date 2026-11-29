@@ -4,7 +4,8 @@ Shared command-line tools that every repo on the host uses at one version, pinne
 `versions.toml`. Today: **kubectl** (1.37.3). Add a tool with one `[tools.<name>]` entry
 (`module = "tools"`) and a line in this doc.
 
-Status: **untested on a real host** (written 2026-11-28).
+Status: **ran on the laptop host** (WSL2, Ubuntu 26.04.1) on 2026-11-29: kubectl 1.37.3 installed,
+the old `/usr/local/bin/kubectl` 1.35.5 removed. Not yet on any other host.
 
 ## Troubleshooting
 

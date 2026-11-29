@@ -7,8 +7,10 @@ creates no clusters**: each repo creates and deletes its own, named `<repo>-<nam
 
 Requires the `docker` and `tools` (kubectl) modules.
 
-Status: **untested on a real host** (written 2026-11-28). The inotify setting was applied by hand
-on the laptop host on 2026-11-28; setup now owns that file.
+Status: **ran on the laptop host** (WSL2, Ubuntu 26.04.1) on 2026-11-29 from PR #51's branch:
+setup installed it, replaced the hand-made inotify file, and a test cluster
+(`ai-sandbox-smoke`, the pinned image) came up Ready on v1.37.0 and was deleted. Not yet on any
+other host.
 
 ## Troubleshooting
 
