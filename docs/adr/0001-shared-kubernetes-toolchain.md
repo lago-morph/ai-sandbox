@@ -1,9 +1,9 @@
-# ADR: Shared Kubernetes toolchain on the host, clusters owned by repos
+# ADR 0001: Shared Kubernetes toolchain on the host, clusters owned by repos
 
 - **ID**: ADR-88c28a4786
-- **Status**: Draft (not yet adopted)
+- **Status**: Accepted 2026-11-29 (implemented in #51; adopted from the retrospective draft)
 - **Date**: 2026-11-29
-- **Source retrospective**: ../2026-11-29-51.md
+- **Source retrospective**: [retrospective/2026-11-29-51.md](../../retrospective/2026-11-29-51.md)
 - **PRs covered**: #51
 
 ## Context
@@ -70,14 +70,16 @@ creates it and is named `<repo>-<name>`, and no session installs its own copies 
 - Repo scripts that install tools must learn about ai-sandbox hosts (k8s-platform `kp-uvy.20`).
   In an Anthropic cloud sandbox they may still install what they like.
 - Setup stops on a hand-installed copy on PATH, which is a manual step for the owner. Copies
-  outside PATH (e.g. `/tmp`) are left to the skill (retro R4 proposes a status warning).
+  outside PATH (e.g. `/tmp`) are left to the skill (retro R4 proposes a status warning). Other
+  shared CLIs (helm, argocd, …) are not covered yet (retro R5, bead as-rwy).
 - Docker outages are visible (`ai-sandbox-status`) but never repaired automatically.
 
 ## References
 
-- [`../2026-11-29-51.md`](../2026-11-29-51.md) — the source retrospective.
-- `modules/kind/README.md`, `modules/tools/README.md`, `modules/docker/README.md`,
-  `modules/kind/skills/kind/SKILL.md`.
+- [`retrospective/2026-11-29-51.md`](../../retrospective/2026-11-29-51.md) — the source retrospective.
+- [`modules/kind/README.md`](../../modules/kind/README.md), [`modules/tools/README.md`](../../modules/tools/README.md),
+  [`modules/docker/README.md`](../../modules/docker/README.md),
+  [`modules/kind/skills/kind/SKILL.md`](../../modules/kind/skills/kind/SKILL.md).
 - Builds on ADR-1c84464698 (one versions.toml) and ADR-a3b4ac11b0 (agents install modules) from
-  [`../2026-11-28-41/`](../2026-11-28-41/).
+  [`retrospective/2026-11-28-41/`](../../retrospective/2026-11-28-41/) (drafts, not yet adopted).
 - PRs: #51. k8s-platform beads `kp-uvy.20`, `kp-uvy.21`.

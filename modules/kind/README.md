@@ -5,7 +5,7 @@ kind at one pinned version, pins the node image every cluster uses (Kubernetes 1
 digest), raises the inotify limit kind needs, and gives every session the `kind` skill. **It
 creates no clusters**: each repo creates and deletes its own, named `<repo>-<name>`.
 
-Requires the `docker` and `tools` (kubectl) modules.
+Requires the `docker` and `tools` (kubectl) modules. Why it works this way: [ADR 0001](../../docs/adr/0001-shared-kubernetes-toolchain.md).
 
 Status: **ran on the laptop host** (WSL2, Ubuntu 26.04.1) on 2026-11-29 from PR #51's branch:
 setup installed it, replaced the hand-made inotify file, and a test cluster
