@@ -1,0 +1,26 @@
+#!/usr/bin/env bash
+# Usage: ai-sandbox-docker-status
+# Does the host's Docker engine answer, at a version versions.toml accepts? First line answers
+# (modules/docker/README.md, "Troubleshooting"). Exit 0 healthy, 1 not.
+set -uo pipefail
+here=$(cd "$(dirname "$(readlink -f "$0")")" && pwd)
+if [ -z "${AI_SANDBOX_LIB:-}" ]; then
+  if [ -f "$here/../../../setup.sh" ]; then AI_SANDBOX_LIB=$(cd "$here/../../../lib" && pwd); else AI_SANDBOX_LIB=$HOME/.local/share/ai-sandbox/lib; fi
+fi
+# shellcheck source=../../../lib/common.sh
+source "$AI_SANDBOX_LIB/common.sh"
+# shellcheck source=../../../lib/modules.sh
+source "$AI_SANDBOX_LIB/modules.sh"
+tools=$(versions_py check docker); rc=$?
+if [ $rc != 0 ]; then
+  echo "docker not as required"; sed 's/^/  /' <<<"$tools"; exit 1
+fi
+if server=$(timeout 5 docker info --format '{{.ServerVersion}}' 2>&1); then
+  echo "engine $server answers"
+  exit 0
+fi
+echo "the Docker daemon doesn't answer (not on purpose, as far as ai-sandbox knows)"
+echo "  next: show the owner the output below; don't start dockerd yourself"
+sed 's/^/  /' <<<"$server" | head -n 5
+systemctl is-active docker.service docker.socket 2>/dev/null | paste -sd' ' - | sed 's/^/  docker.service docker.socket: /'
+exit 1

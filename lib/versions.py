@@ -6,6 +6,7 @@ Usage: versions.py FILE COMMAND [ARGS]
   modules                  print the module names
   module MODULE FIELD      print a module's field (description, doc; requires one per line)
   tools MODULE             print the tools of MODULE ("base" for the base setup)
+  tool TOOL FIELD          print a tool's field (e.g. kind node_image); exit 1 if it has none
   check MODULE             check MODULE's tools on this host; one line per tool, exit 1 unless all ok
   show MODULE...           a table of tools, pinned and installed versions, and results
 
@@ -30,7 +31,8 @@ DOWNLOADS = ('github', 'url')                     # sha256-checked, live in opt/
 PLATFORMS = ('linux-amd64', 'linux-arm64')
 MACHINES = {'x86_64': 'linux-amd64', 'amd64': 'linux-amd64', 'aarch64': 'linux-arm64', 'arm64': 'linux-arm64'}
 MODULE_KEYS = {'description', 'requires'}
-TOOL_KEYS = {'module', 'version', 'source', 'asset', 'platforms', 'sha256', 'version_cmd'}
+TOOL_KEYS = {'module', 'version', 'source', 'asset', 'platforms', 'sha256', 'version_cmd', 'node_image'}
+IMAGE = re.compile(r'^[a-z0-9][a-z0-9._/-]*:[A-Za-z0-9._-]+@sha256:[0-9a-f]{64}$')
 NAME = re.compile(r'^[a-z0-9][a-z0-9-]*$')
 SPEC = re.compile(r'^\s*(==|>=|<=|<|>)\s*([0-9]+(?:\.[0-9]+)*)\s*$')
 VERSION = re.compile(r'v?([0-9]+(?:\.[0-9]+)+)')
@@ -107,6 +109,8 @@ def validate(d):
         for k in t:
             if k not in TOOL_KEYS:
                 problems.append(f'{where}: unknown key {k!r}')
+        if 'node_image' in t and not (isinstance(t['node_image'], str) and IMAGE.match(t['node_image'])):
+            problems.append(f'{where}: node_image must be <image>:<tag>@sha256:<digest>')
         mod = t.get('module')
         if mod != 'base' and mod not in mods:
             problems.append(f'{where}: module must be "base" or a module in [modules] (got {mod!r})')
@@ -266,6 +270,13 @@ def main(argv):
         return 0
     if cmd == 'tools':
         print('\n'.join(n for n, _ in module_tools(d, args[0])))
+        return 0
+    if cmd == 'tool':
+        name, field = args
+        t = d.get('tools', {}).get(name, {})
+        if field not in t or isinstance(t[field], dict):
+            return 1
+        print(t[field])
         return 0
     if cmd == 'check':
         bad = 0

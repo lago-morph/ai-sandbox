@@ -1,0 +1,23 @@
+#!/usr/bin/env bash
+# Usage: ai-sandbox-tools-status
+# Are the shared CLI tools (kubectl) installed at their pinned versions, and the only copies on
+# PATH? First line answers (modules/tools/README.md, "Troubleshooting"). Exit 0 healthy, 1 not.
+set -uo pipefail
+here=$(cd "$(dirname "$(readlink -f "$0")")" && pwd)
+if [ -z "${AI_SANDBOX_LIB:-}" ]; then
+  if [ -f "$here/../../../setup.sh" ]; then AI_SANDBOX_LIB=$(cd "$here/../../../lib" && pwd); else AI_SANDBOX_LIB=$HOME/.local/share/ai-sandbox/lib; fi
+fi
+# shellcheck source=../../../lib/common.sh
+source "$AI_SANDBOX_LIB/common.sh"
+# shellcheck source=../../../lib/modules.sh
+source "$AI_SANDBOX_LIB/modules.sh"
+tools=$(versions_py check tools); rc=$?
+path=$(module_path_check tools) || rc=1
+if [ $rc = 0 ]; then
+  sed 's/^ok //' <<<"$tools" | paste -sd, - | sed 's/,/, /g'
+else
+  echo "tools not as pinned"
+  grep -v '^ok ' <<<"$tools" | sed 's/^/  /'
+  [ -z "$path" ] || sed 's/^/  /' <<<"$path"
+fi
+exit $rc

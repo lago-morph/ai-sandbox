@@ -10,7 +10,8 @@ similar. Each repo shouldn't pick its own versions of these. A **module** owns o
 logically connected software. Its versions are pinned in this repo, in one file, and it is
 installed and upgraded the same way on every host.
 
-The first module is `beads` ([beads/README.md](beads/README.md)).
+The modules: `beads` ([beads/README.md](beads/README.md)), `docker`, `tools` and `kind`
+(each `modules/<name>/README.md`).
 
 ## How it works
 
@@ -77,6 +78,10 @@ module  = "base"
 version = ">=1.6"
 source  = "system"
 ```
+
+A tool may also carry **`node_image`**, an image pinned by digest (`<image>:<tag>@sha256:<digest>`)
+that goes with that tool version (kind: the node image every cluster is created with);
+`versions.py FILE tool TOOL FIELD` prints it.
 
 **Versions** use Python's specifier syntax (as in `pyproject.toml`), limited to `==X`, `>=X`, and
 a comma meaning "and" (`>=1.6,<2`). Tools ai-sandbox installs are pinned exactly (`==`); tools the

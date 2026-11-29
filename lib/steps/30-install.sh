@@ -1,8 +1,12 @@
 # shellcheck shell=bash
 # Copies this repo's commands to ~/.local/bin and its lib/config/templates and versions.toml to
-# ~/.local/share/ai-sandbox. The host only changes when setup is run again.
+# ~/.local/share/ai-sandbox, and records in ~/.local/share/ai-sandbox/VERSION the commit
+# (git describe) of the checkout setup last ran from, so one hash says what the host runs. The
+# host only changes when setup is run again.
 
 INSTALL_DIRS=(lib config templates)
+
+_checkout_version() { git -C "$AI_SANDBOX_REPO_DIR" describe --always --dirty 2>/dev/null; }
 
 _bin_files() { find "$AI_SANDBOX_REPO_DIR/bin" -maxdepth 1 -type f -printf '%f\n' | sort; }
 
@@ -12,9 +16,11 @@ check() {
     cmp -s "$AI_SANDBOX_REPO_DIR/bin/$f" "$AI_SANDBOX_BIN/$f" || { info "$AI_SANDBOX_BIN/$f is missing or differs"; ok=1; }
   done
   for d in "${INSTALL_DIRS[@]}"; do
-    diff -rq "$AI_SANDBOX_REPO_DIR/$d" "$AI_SANDBOX_SHARE/$d" >/dev/null 2>&1 || { info "$AI_SANDBOX_SHARE/$d is missing or differs"; ok=1; }
+    diff -rq --exclude=__pycache__ "$AI_SANDBOX_REPO_DIR/$d" "$AI_SANDBOX_SHARE/$d" >/dev/null 2>&1 || { info "$AI_SANDBOX_SHARE/$d is missing or differs"; ok=1; }
   done
   cmp -s "$AI_SANDBOX_REPO_DIR/versions.toml" "$AI_SANDBOX_SHARE/versions.toml" || { info "$AI_SANDBOX_SHARE/versions.toml is missing or differs"; ok=1; }
+  local want have; want=$(_checkout_version) have=$(cat "$AI_SANDBOX_SHARE/VERSION" 2>/dev/null)
+  if [ -n "$want" ] && [ "$want" != "$have" ]; then info "$AI_SANDBOX_SHARE/VERSION is ${have:-missing}, this checkout is $want"; ok=1; fi
   return $ok
 }
 
@@ -32,7 +38,8 @@ apply() {
   for d in "${INSTALL_DIRS[@]}"; do
     rm -rf "${AI_SANDBOX_SHARE:?}/${d:?}"
     cp -r "$AI_SANDBOX_REPO_DIR/$d" "$AI_SANDBOX_SHARE/$d"
+    find "$AI_SANDBOX_SHARE/$d" -depth -type d -name __pycache__ -exec rm -rf {} +
   done
   cp "$AI_SANDBOX_REPO_DIR/versions.toml" "$AI_SANDBOX_SHARE/versions.toml"
-  git -C "$AI_SANDBOX_REPO_DIR" describe --always --dirty > "$AI_SANDBOX_SHARE/VERSION" 2>/dev/null || true
+  _checkout_version > "$AI_SANDBOX_SHARE/VERSION" || true
 }
