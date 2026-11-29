@@ -6,6 +6,8 @@
 set -uo pipefail
 REPO=$(cd "$(dirname "$(readlink -f "$0")")/.." && pwd)
 export AI_SANDBOX_LIB="$REPO/lib"
+# Tests import modules' .py files; no __pycache__ left in the checkout (setup would see it).
+export PYTHONDONTWRITEBYTECODE=1
 pass=0 fail=0 failed=()
 
 # ------------------------------------------------------------------ harness
@@ -432,6 +434,13 @@ test_setup_install_step() {
   echo stale >> "$HOME/.local/share/ai-sandbox/installed-bin.txt"; touch "$HOME/.local/bin/stale"
   ( source "$REPO/lib/steps/30-install.sh"; apply )
   [ ! -e "$HOME/.local/bin/stale" ]
+  # VERSION names the checkout's commit; a stale one makes the step pending even when every
+  # file matches (as-1hm).
+  assert_eq "$(cat "$AI_SANDBOX_SHARE/VERSION")" "$(git -C "$REPO" describe --always --dirty)"
+  echo 0000000 > "$AI_SANDBOX_SHARE/VERSION"
+  local out; out=$( (source "$REPO/lib/steps/30-install.sh"; check) 2>&1) && { echo "stale VERSION should be pending"; return 1; }
+  assert_contains "$out" "VERSION is 0000000, this checkout is"
+  ( source "$REPO/lib/steps/30-install.sh"; apply; check )
 }
 
 test_setup_requires_config() {
@@ -1258,6 +1267,20 @@ test_kind_inotify_step() {
   ( source "$REPO/modules/kind/steps/20-inotify.sh"; check )
   # systemd-sysctl rejects trailing comments: the setting stands alone on its line.
   assert_eq "$(grep -v '^#' "$KIND_SYSCTL_FILE")" "fs.inotify.max_user_instances = 512"
+}
+
+test_module_files_ignore_pycache() {
+  # A checkout's __pycache__ (git-ignored; tests import .py files) is neither compared nor
+  # copied (as-rcu).
+  use_fixture_modules
+  ai-sandbox-init-config AI_SANDBOX_MODULES=alpha >/dev/null; config_load
+  cp -r "$FIX/modules" "$T/mods"; export AI_SANDBOX_MODULES_DIR="$T/mods"
+  ( source "$REPO/lib/steps/35-modules.sh"; apply; check )
+  mkdir -p "$T/mods/alpha/bin/__pycache__" "$T/mods/alpha/skills/alpha-skill/__pycache__"
+  touch "$T/mods/alpha/bin/__pycache__/x.pyc" "$T/mods/alpha/skills/alpha-skill/__pycache__/y.pyc"
+  ( source "$REPO/lib/steps/35-modules.sh"; check )
+  ( source "$REPO/lib/steps/35-modules.sh"; apply )
+  [ -z "$(find "$AI_SANDBOX_SHARE/modules" "$HOME/.claude/skills" -name __pycache__)" ]
 }
 
 test_kind_modules_install_skill_and_lines() {

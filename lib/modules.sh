@@ -59,14 +59,19 @@ _module_files() {
   : "$m"
 }
 
+# Python's bytecode caches (written when tests import a module's .py files) are git-ignored and
+# never part of a module: not compared, not copied.
+_module_diff() { diff -rq --exclude=__pycache__ "$1" "$2" >/dev/null 2>&1; }
+_module_copy() { cp -r "$1" "$2"; find "$2" -depth -type d -name __pycache__ -exec rm -rf {} +; }
+
 # module_files_check MODULE: exit 0 if the module's files on the host match the repo's.
 module_files_check() {
   local m=$1 dir="$AI_SANDBOX_MODULES_DIR/$1" ok=0 src dest
-  diff -rq "$dir" "$AI_SANDBOX_SHARE/modules/$m" >/dev/null 2>&1 || { info "$AI_SANDBOX_SHARE/modules/$m is missing or differs"; ok=1; }
+  _module_diff "$dir" "$AI_SANDBOX_SHARE/modules/$m" || { info "$AI_SANDBOX_SHARE/modules/$m is missing or differs"; ok=1; }
   while IFS=$'\t' read -r src dest; do
     case "$src" in
       bin/*) cmp -s "$dir/$src" "$dest" || { info "$dest is missing or differs"; ok=1; } ;;
-      skills/*) diff -rq "$dir/$src" "$dest" >/dev/null 2>&1 || { info "$dest is missing or differs"; ok=1; } ;;
+      skills/*) _module_diff "$dir/$src" "$dest" || { info "$dest is missing or differs"; ok=1; } ;;
       templates/systemd/*) cmp -s <(render "$dir/$src") "$dest" || { info "$dest is missing or differs"; ok=1; } ;;
     esac
   done < <(_module_files "$m")
@@ -79,11 +84,11 @@ module_files_apply() {
   local m=$1 dir="$AI_SANDBOX_MODULES_DIR/$1" src dest units=0
   mkdir -p "$AI_SANDBOX_SHARE/modules" "$AI_SANDBOX_BIN" "$HOME/.claude/skills" "$AI_SANDBOX_UNIT_DIR"
   rm -rf "${AI_SANDBOX_SHARE:?}/modules/${m:?}"
-  cp -r "$dir" "$AI_SANDBOX_SHARE/modules/$m"
+  _module_copy "$dir" "$AI_SANDBOX_SHARE/modules/$m"
   while IFS=$'\t' read -r src dest; do
     case "$src" in
       bin/*) install -m 755 "$dir/$src" "$dest" ;;
-      skills/*) rm -rf "${dest:?}"; cp -r "$dir/$src" "$dest" ;;
+      skills/*) rm -rf "${dest:?}"; _module_copy "$dir/$src" "$dest" ;;
       templates/systemd/*) cmp -s <(render "$dir/$src") "$dest" || { render "$dir/$src" > "$dest"; units=1; } ;;
     esac
   done < <(_module_files "$m")
