@@ -25,7 +25,9 @@ kubectl 1.37.3). The clusters belong to the repos that create them.
    Never `kubectl config use-context`: `~/.kube/config` is shared, and the current context is
    whatever the last session switched to (`kind create cluster` switches it too).
 5. **Use the installed tools only.** Don't install, download or build kind, kubectl or Docker, in
-   your home directory, a repo, `/usr/local/bin` or anywhere else, and don't start `dockerd`. Don't
+   your home directory, a repo, `/tmp`, `/usr/local/bin` or anywhere else (a repo's setup script
+   or recipe that does so is wrong here: tell the owner), and don't start `dockerd`. The same goes
+   for any subagent you start: tell it these rules. Don't
    create clusters with another node image. If something is missing, at the wrong version, or you
    believe you need to bypass any rule here, **stop and ask the owner** in this session.
 6. **Delete your clusters when you're done** with them, unless the owner wants them kept.
