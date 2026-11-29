@@ -24,8 +24,8 @@ Status: **untested on a real host** (written 2026-11-28).
 
 ## What the module does
 
-- `versions.toml`: `docker` is a `system` tool with a minimum version (`>=29.1`, what an
-  up-to-date Ubuntu 24.04 and 22.04 ship as `docker.io`), not a pin: the distro updates it.
+- `versions.toml`: `docker` is a `system` tool with a minimum version (`>=24.0`, what Ubuntu
+  24.04 shipped at release in 2023), not a pin: the distro updates it.
 - Step `docker/10-access`: adds the user to group `docker` (sudo) and checks the daemon answers
   (`docker info`); stops setup if it doesn't.
 - Deny rules for `dockerd` in `~/.claude/settings.json`; the lines in `~/.claude/CLAUDE.md`;

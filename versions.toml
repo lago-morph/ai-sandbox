@@ -58,10 +58,10 @@ sha256.linux-arm64 = "f4ee6eb3ec79bb2d7eb9d717c73efbcb6fa763cc70f726b4d055b72afd
 description = "The host's Docker engine (checked, never installed or started by setup)"
 requires    = []
 
-# Minimum: what an up-to-date Ubuntu 24.04 (noble-updates) and 22.04 ship, 29.1.3 (2026-11-28).
+# Minimum: what Ubuntu 24.04 shipped at release (24.0.7, 2023); kind needs nothing newer.
 [tools.docker]
 module      = "docker"
-version     = ">=29.1"
+version     = ">=24.0"
 source      = "system"
 
 # ---------------------------------------------------------------- tools (modules/tools/README.md)
