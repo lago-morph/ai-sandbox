@@ -1,0 +1,8 @@
+# Installed by ai-sandbox setup. Reattaches Remote Control session %i in its worktree (rc-resume).
+[Unit]
+Description=Claude Remote Control resume of session %i (ai-sandbox)
+
+[Service]
+ExecStart=%h/.local/bin/ai-sandbox-rc-resume %i
+Restart=on-failure
+RestartSec=15

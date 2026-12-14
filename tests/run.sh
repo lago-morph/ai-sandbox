@@ -274,6 +274,35 @@ test_rc_start_rejects_bad_args() {
   assert_fails rc-start 'not-cloned-yet'   # bare name that doesn't exist: needs owner/repo
 }
 
+test_rc_resume_ids_and_listing() {
+  ai-sandbox-init-config "AI_SANDBOX_GIT_BASEDIR=$HOME/src" >/dev/null
+  # shellcheck source=../lib/common.sh
+  source "$AI_SANDBOX_LIB/common.sh"; config_load
+  local x=014mWQ6abcDEF
+  assert_eq "$(rc_session_key "cse_$x")" "cse_$x"
+  assert_eq "$(rc_session_key "session_$x")" "cse_$x"
+  assert_eq "$(rc_session_key "$x")" "cse_$x"
+  assert_eq "$(rc_session_api_id "cse_$x")" "session_$x"
+  assert_fails rc_session_key '../etc'
+  assert_fails rc_session_worktree "cse_$x"
+  local wt="$HOME/src/repo1/.claude/worktrees/bridge-cse_$x"
+  mkdir -p "$wt"
+  assert_eq "$(rc_session_worktree "session_$x")" "$wt"
+  assert_fails rc-resume '../etc'
+  assert_fails rc-resume nosuchsession
+  # Listing: title and last activity come from the session's transcript.
+  local proj; proj="$HOME/.claude/projects/$(sed 's/[^A-Za-z0-9]/-/g' <<<"$wt")"
+  mkdir -p "$proj"
+  printf '%s\n' '{"type":"user","timestamp":"2026-12-12T06:21:05.405Z"}' \
+    '{"type":"custom-title","customTitle":"repo1: spikes"}' > "$proj/s.jsonl"
+  mkdir -p "$HOME/src/repo1/.claude/worktrees/bridge-cse_unused"
+  local out; out=$(rc-resume)
+  assert_contains "$out" "cse_$x  repo1"
+  assert_contains "$out" "2026-12-12 06:21"
+  assert_contains "$out" "repo1: spikes"
+  if grep -q cse_unused <<<"$out"; then echo "listed a worktree with no transcript"; return 1; fi
+}
+
 test_managed_block() {
   # shellcheck source=../lib/common.sh
   source "$AI_SANDBOX_LIB/common.sh"
@@ -409,10 +438,11 @@ test_rendered_units() {
   assert_contains "$(render "$REPO/templates/claude/CLAUDE.md")" "live under $HOME/src."
   if command -v systemd-analyze >/dev/null; then
     local d; d=$(mktemp -d)
-    for u in rc@.service rc-refresh.service; do cp "$REPO/templates/systemd/$u" "$d/"; done
+    for u in rc@.service rc-resume@.service rc-refresh.service; do cp "$REPO/templates/systemd/$u" "$d/"; done
     render "$REPO/templates/systemd/rc-refresh.timer" > "$d/rc-refresh.timer"
     cp "$d/rc@.service" "$d/rc@test.service"
-    (cd "$d" && systemd-analyze --user verify rc@test.service rc-refresh.service rc-refresh.timer 2>&1 |
+    cp "$d/rc-resume@.service" "$d/rc-resume@cse_test.service"
+    (cd "$d" && systemd-analyze --user verify rc@test.service rc-resume@cse_test.service rc-refresh.service rc-refresh.timer 2>&1 |
       grep -v 'ai-sandbox-rc\|rc-refresh is not executable\|Command .* is not executable' || true) | tee "$d/out"
     [ ! -s "$d/out" ] || return 1
   fi

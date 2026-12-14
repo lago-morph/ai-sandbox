@@ -1,0 +1,27 @@
+#!/usr/bin/env bash
+# Usage: ai-sandbox-rc-resume <session-id>
+# ExecStart of the rc-resume@<session-id> systemd unit: reattaches one earlier Remote Control
+# session (`claude remote-control --session-id`) in the worktree it was spawned in. Not meant to
+# be run by hand; use rc-resume.
+set -euo pipefail
+here=$(cd "$(dirname "$(readlink -f "$0")")" && pwd)
+if [ -z "${AI_SANDBOX_LIB:-}" ]; then
+  if [ -f "$here/../setup.sh" ]; then AI_SANDBOX_LIB=$(cd "$here/../lib" && pwd); else AI_SANDBOX_LIB=$HOME/.local/share/ai-sandbox/lib; fi
+fi
+# shellcheck source=../lib/common.sh
+source "$AI_SANDBOX_LIB/common.sh"
+config_require
+secrets_init
+
+id=${1:?usage: ai-sandbox-rc-resume <session-id>}
+dir=$(rc_session_worktree "$id") || die "no worktree for session $id under $AI_SANDBOX_GIT_BASEDIR/*/.claude/worktrees"
+export PATH="$AI_SANDBOX_BIN:$PATH"
+cd "$dir"
+
+export CLAUDE_REMOTE_CONTROL_SESSION_NAME_PREFIX=${AI_SANDBOX_NAME_PREFIX:-$(hostname -s)}
+# Same reason as in ai-sandbox-rc: Remote Control needs the claude.ai login, not a setup-token.
+unset CLAUDE_CODE_OAUTH_TOKEN
+
+args=(remote-control --session-id "$(rc_session_api_id "$id")")
+[ -n "$AI_SANDBOX_PERMISSION_MODE" ] && args+=(--permission-mode "$AI_SANDBOX_PERMISSION_MODE")
+exec claude "${args[@]}"

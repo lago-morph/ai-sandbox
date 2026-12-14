@@ -16,7 +16,10 @@ Read README.md for what setup does, the config keys, and the layout.
   Other repos are not started at boot; only `rc@<this repo>` is.
 - Stop: `systemctl --user stop rc@<repo>`. List: `systemctl --user list-units 'rc@*'`.
   Logs: `journalctl --user -u rc@<repo>`.
-- Never run `claude remote-control` directly or as a background task; use `rc-start`/systemd.
+- Reattach a session that dropped off claude.ai (its server stopped): `rc-resume` lists
+  sessions with titles; `rc-resume <session-id>` starts `rc-resume@cse_<x>` in its worktree.
+- Never run `claude remote-control` directly or as a background task; use `rc-start`,
+  `rc-resume` or systemd.
 - Only one server can serve a directory. After one is killed, a new one may be refused as
   "already served" for 1-2 minutes until the old registration expires; the unit retries itself.
 - Every change to the host goes through this repo: if a task needs a host change (files in
@@ -32,7 +35,7 @@ Read README.md for what setup does, the config keys, and the layout.
 - Restarting `rc@<repo>` drops every session connected to it. **Restarting `rc@<this repo>` ends
   your own session**: tell the user and get confirmation first.
 - Files setup manages (don't hand-edit; change the repo and re-run setup): `~/.local/bin/{rc-*,ai-sandbox-*}`,
-  `~/.local/share/ai-sandbox/`, `~/.config/systemd/user/{rc@.service,rc-refresh.*}`, the
+  `~/.local/share/ai-sandbox/`, `~/.config/systemd/user/{rc@.service,rc-resume@.service,rc-refresh.*}`, the
   ai-sandbox block in `~/.claude/CLAUDE.md`, `remoteDialogSeen` in `~/.claude.json`, the `(ai-sandbox)` auto mode rules, the `Bash`
   allow rule, and the lean-tools deny rules, `enableArtifact`, the `ai-sandbox-status` SessionStart hook and modules' entries in `~/.claude/settings.json`; for each installed module its `~/.local/bin/ai-sandbox-<name>-*` commands, skills in `~/.claude/skills/`, units in `~/.config/systemd/user/`, and `~/.local/state/ai-sandbox/modules-installed`; for beads also `~/.config/bd/config.yaml` and dolt's global `user.name`/`user.email`/`user.creds` (key in `~/.dolt/creds/`); for kind also `/etc/sysctl.d/60-inotify-kind.conf`; for docker the user's `docker` group membership; and (with `AI_SANDBOX_HOSTNAME`) `/etc/wsl.conf`
   `[network]`, `/etc/hosts`'s `127.0.1.1` line.

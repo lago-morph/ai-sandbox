@@ -98,6 +98,27 @@ rc_display_name() {
   if [ -n "$AI_SANDBOX_NAME_PREFIX" ]; then printf '%s-%s' "$AI_SANDBOX_NAME_PREFIX" "$1"; else printf '%s' "$1"; fi
 }
 
+# A Remote Control session has one ID in two forms: cse_<x> (the worktree it was spawned in is
+# .claude/worktrees/bridge-cse_<x>) and session_<x> (what claude.ai shows). rc-resume takes
+# either, or the bare <x>.
+# rc_session_key ID -> stdout: cse_<x>, the form used in unit and worktree names.
+rc_session_key() {
+  local x=${1#cse_}; x=${x#session_}
+  [[ "$x" =~ ^[A-Za-z0-9]+$ ]] || return 1
+  printf 'cse_%s' "$x"
+}
+# rc_session_api_id ID -> stdout: the form `claude remote-control --session-id` takes.
+rc_session_api_id() { local k; k=$(rc_session_key "$1") || return 1; printf 'session_%s' "${k#cse_}"; }
+# rc_session_worktree ID -> stdout: the worktree session ID was spawned in; exit 1 if none.
+rc_session_worktree() {
+  local k d
+  k=$(rc_session_key "$1") || return 1
+  for d in "$AI_SANDBOX_GIT_BASEDIR"/*/.claude/worktrees/"bridge-$k"; do
+    [ -d "$d" ] && { printf '%s' "$d"; return 0; }
+  done
+  return 1
+}
+
 # ---------------------------------------------------------------- secrets
 # Backends live in lib/secrets/<backend>.sh and implement:
 #   secrets_backend_has NAME       exit 0 if the secret is set and non-empty

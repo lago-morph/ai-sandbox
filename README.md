@@ -105,7 +105,7 @@ setup tells you when that's still needed.
 | `50-github` | `git` gets the token from `ai-sandbox-git-credential` for github.com; `gh` is logged in with it; if git has no commit identity, it uses the token's GitHub account and noreply email. |
 | `60-claude-auth` | Claude is logged in to claude.ai; if not, it runs `claude auth login` (in a terminal). |
 | `70-claude-config` | A managed block of host conventions in `~/.claude/CLAUDE.md`; this repo trusted; Remote Control's one-time "Enable Remote Control?" answered yes for you (`remoteDialogSeen` in `~/.claude.json`), since a server under systemd can't answer it and exits. With `bypassPermissions`: the dangerous-mode warning pre-accepted, and the ai-sandbox auto mode rules plus a `Bash` allow rule in `~/.claude/settings.json` (see [Permission modes](#permission-modes)). With `AI_SANDBOX_LEAN_TOOLS=on`: the lean-tools deny rules and `enableArtifact: false` in `~/.claude/settings.json`. Always: a SessionStart hook running `ai-sandbox-status --brief`, plus each installed module's CLAUDE.md lines and settings entries. |
-| `80-systemd` | Lingering, the `rc@` unit template, `rc-refresh.timer`, and `rc@ai-sandbox` enabled at boot and running (it must stay up for a few seconds; otherwise setup shows its last output). |
+| `80-systemd` | Lingering, the `rc@` and `rc-resume@` unit templates, `rc-refresh.timer`, and `rc@ai-sandbox` enabled at boot and running (it must stay up for a few seconds; otherwise setup shows its last output). |
 
 ### Day to day
 
@@ -115,6 +115,8 @@ setup tells you when that's still needed.
 | Stop serving a repo | `systemctl --user stop rc@<repo>` |
 | See what's served | `systemctl --user list-units 'rc@*'` |
 | Server logs | `journalctl --user -u rc@<repo>` |
+| List earlier sessions (ID, repo, last active, title) | `rc-resume` |
+| Bring back a session that dropped off claude.ai | `rc-resume <session-id>` (stop: `systemctl --user stop rc-resume@cse_<x>`) |
 | Check the host matches this repo (changes nothing) | `./setup.sh --check` |
 | Logs of the last install / setup run | `~/.local/state/ai-sandbox/install.log`, `setup.log` |
 | Run the tests | `tests/run.sh` (add `--host` to include `./setup.sh --check`; `BEADS_TEST_DOLT=<dolt>` adds the beads end-to-end test) |
@@ -128,6 +130,14 @@ clean and on the default branch), so new sessions pick up merged skills, hooks a
 **Updating the host.** The main checkout of this repo is refreshed automatically, but the host
 only changes when you run `./setup.sh` again. Running Remote Control servers keep the old version
 until restarted (`systemctl --user restart rc@<repo>`); restarting drops their connected sessions.
+
+**Getting a session back.** A session a server spawned belongs to that server process: once the
+server stops (reboot, restart, crash), the session no longer shows as connected, and restarting
+`rc@<repo>` doesn't bring it back. `rc-resume <session-id>` does: it starts
+`rc-resume@cse_<x>`, which runs `claude remote-control --session-id` (with the configured
+permission mode) in the worktree the session was spawned in, and the same conversation reconnects.
+The ID can be `cse_<x>`, `session_<x>` (the claude.ai URL) or `<x>`; `rc-resume` with no arguments
+lists sessions newest first with their titles. Resume units are not started at boot.
 
 ## Configuration
 
@@ -308,6 +318,8 @@ setup-root.sh             run once with sudo: passwordless sudo for the sandbox 
 bin/                      commands installed to ~/.local/bin
   rc-start, rc-refresh      serve a repo / fast-forward served repos
   ai-sandbox-rc             ExecStart of rc@<repo>: runs `claude remote-control` with the config
+  rc-resume                 list earlier sessions / reattach one (rc-resume@cse_<x>)
+  ai-sandbox-rc-resume      ExecStart of rc-resume@cse_<x>: `claude remote-control --session-id`
   ai-sandbox-git-credential git credential helper backed by the secrets backend
   ai-sandbox-secret         has/describe/get/set a secret
   ai-sandbox-init-config    create the host config
