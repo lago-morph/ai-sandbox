@@ -115,8 +115,9 @@ setup tells you when that's still needed.
 | Stop serving a repo | `systemctl --user stop rc@<repo>` |
 | See what's served | `systemctl --user list-units 'rc@*'` |
 | Server logs | `journalctl --user -u rc@<repo>` |
-| List earlier sessions (ID, repo, last active, title) | `rc-resume` |
-| Bring back a session that dropped off claude.ai | `rc-resume <session-id>` (stop: `systemctl --user stop rc-resume@cse_<x>`) |
+| List sessions (ID, repo, last active, state, title) | `rc-resume` |
+| Bring back a session that dropped off claude.ai | automatic when its repo's server starts; by hand: `rc-resume <session-id>`, or `rc-resume --cut-off` for all |
+| Stop a resumed session's server | `systemctl --user stop rc-resume@cse_<x>` |
 | Check the host matches this repo (changes nothing) | `./setup.sh --check` |
 | Logs of the last install / setup run | `~/.local/state/ai-sandbox/install.log`, `setup.log` |
 | Run the tests | `tests/run.sh` (add `--host` to include `./setup.sh --check`; `BEADS_TEST_DOLT=<dolt>` adds the beads end-to-end test) |
@@ -129,15 +130,22 @@ clean and on the default branch), so new sessions pick up merged skills, hooks a
 
 **Updating the host.** The main checkout of this repo is refreshed automatically, but the host
 only changes when you run `./setup.sh` again. Running Remote Control servers keep the old version
-until restarted (`systemctl --user restart rc@<repo>`); restarting drops their connected sessions.
+until restarted (`systemctl --user restart rc@<repo>`); restarting drops their connected sessions,
+which the new server then reattaches (their work in progress is interrupted).
 
-**Getting a session back.** A session a server spawned belongs to that server process: once the
-server stops (reboot, restart, crash), the session no longer shows as connected, and restarting
-`rc@<repo>` doesn't bring it back. `rc-resume <session-id>` does: it starts
-`rc-resume@cse_<x>`, which runs `claude remote-control --session-id` (with the configured
-permission mode) in the worktree the session was spawned in, and the same conversation reconnects.
-The ID can be `cse_<x>`, `session_<x>` (the claude.ai URL) or `<x>`; `rc-resume` with no arguments
-lists sessions newest first with their titles. Resume units are not started at boot.
+**Cut-off sessions.** A session a server spawned belongs to that server process: once the server
+stops (reboot, restart, crash), the session is cut off, and a new server doesn't take it back.
+So every start of `rc@<repo>` (`rc-start`, a restart, boot for `rc@ai-sandbox`) first runs
+`rc-resume --cut-off <repo>`: for each cut-off session it starts `rc-resume@cse_<x>`, which runs
+`claude remote-control --session-id` in the worktree the session was spawned in, and the same
+conversation reconnects. Fresh and resumed servers get their session flags (permission mode) and
+environment from the same functions (`rc_session_args`, `rc_server_env`), so a resumed session has
+the same permission settings as a fresh one. A session counts as cut off when its worktree is
+still there (worktrees of finished sessions are removed), nothing serves it, its title doesn't
+start with "done", and it was active in the last `AI_SANDBOX_RESUME_MAX_AGE` days.
+`rc-resume` lists sessions newest first with their state (`live`, `cut-off`, `done`, `old`) and
+title; `rc-resume <id>` reattaches any one by hand (`cse_<x>`, `session_<x>` from the claude.ai
+URL, or `<x>`). A resume unit gives up after 4 failed starts in 10 minutes.
 
 ## Configuration
 
@@ -155,6 +163,7 @@ or edit it by hand, then re-run `./setup.sh`. The repo's `host-config` skill can
 | `AI_SANDBOX_SPAWN_MODE` | `worktree` | `worktree`: each session gets its own git worktree. `same-dir`: sessions share the main checkout. |
 | `AI_SANDBOX_PERMISSION_MODE` | empty | Permission mode for new sessions (`bypassPermissions`, `acceptEdits`, `auto`, `default`, `dontAsk`, `plan`). Empty: use `~/.claude/settings.json`. The Claude app can override it; see [Permission modes](#permission-modes). |
 | `AI_SANDBOX_REFRESH_INTERVAL` | `10min` | How often served repos are fast-forwarded (systemd time span). |
+| `AI_SANDBOX_RESUME_MAX_AGE` | `7` | Days: cut-off sessions active more recently than this are reattached when their repo's server starts (see [Cut-off sessions](#day-to-day)); older ones only by hand. |
 | `AI_SANDBOX_MODULES` | empty | Modules this host uses, space-separated ([Modules](#modules)). Removing a name never uninstalls anything; an unknown name stops setup. |
 | `AI_SANDBOX_LEAN_TOOLS` | `on` | `on`: the deny rules in `templates/claude/lean-tools.json` go into `~/.claude/settings.json`, so tools sessions don't use aren't loaded into their context (see [Fewer unused tools](#cloud-sessions-fewer-unused-tools)). `off`: those rules are removed. |
 
@@ -318,7 +327,7 @@ setup-root.sh             run once with sudo: passwordless sudo for the sandbox 
 bin/                      commands installed to ~/.local/bin
   rc-start, rc-refresh      serve a repo / fast-forward served repos
   ai-sandbox-rc             ExecStart of rc@<repo>: runs `claude remote-control` with the config
-  rc-resume                 list earlier sessions / reattach one (rc-resume@cse_<x>)
+  rc-resume                 list sessions / reattach one or all cut-off ones (rc-resume@cse_<x>)
   ai-sandbox-rc-resume      ExecStart of rc-resume@cse_<x>: `claude remote-control --session-id`
   ai-sandbox-git-credential git credential helper backed by the secrets backend
   ai-sandbox-secret         has/describe/get/set a secret
@@ -330,6 +339,7 @@ modules/                  one directory per module
 lib/common.sh             config, secrets interface, credentials, helpers
 lib/modules.sh            modules: listing, preflight, file install
 lib/versions.py           reads versions.toml, checks tool versions
+lib/rc_sessions.py        lists Remote Control sessions and their state, for rc-resume
 lib/steps/                setup steps
 lib/platform/             distro support
 lib/secrets/              secrets backends

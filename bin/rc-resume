@@ -1,10 +1,14 @@
 #!/usr/bin/env bash
-# Usage: rc-resume                list earlier Remote Control sessions that can be reattached
-#        rc-resume <session-id>   reattach one (cse_<x>, session_<x> or <x>)
-# A session spawned by an rc@<repo> server (worktree mode) is lost from claude.ai when that
-# server stops; restarting the server doesn't bring it back. This starts systemd user unit
-# rc-resume@cse_<x>, which runs `claude remote-control --session-id` in the session's worktree
-# so the same conversation shows up again. Not enabled at boot.
+# Usage: rc-resume                       list Remote Control sessions and their state
+#        rc-resume <session-id>          reattach one (cse_<x>, session_<x> or <x>)
+#        rc-resume --cut-off [<repo>]    reattach every cut-off session (of one repo)
+# A session spawned by an rc@<repo> server (worktree mode) drops off claude.ai when that server
+# stops; a new server doesn't take it back. This starts systemd user unit rc-resume@cse_<x>,
+# which runs `claude remote-control --session-id` in the session's worktree with the same
+# permission settings as a fresh session, so the same conversation reconnects.
+# "cut-off": worktree still there, nothing serving it, title doesn't start with "done", active
+# in the last AI_SANDBOX_RESUME_MAX_AGE days (lib/rc_sessions.py). ai-sandbox-rc runs
+# `--cut-off <repo>` whenever rc@<repo> starts (rc-start, restart, boot).
 # Manage: systemctl --user status|stop rc-resume@cse_<x>; journalctl --user -u rc-resume@cse_<x>
 set -euo pipefail
 here=$(cd "$(dirname "$(readlink -f "$0")")" && pwd)
@@ -15,52 +19,46 @@ fi
 source "$AI_SANDBOX_LIB/common.sh"
 config_require
 
-if [ $# -eq 0 ]; then
-  # One line per worktree a Remote Control session was spawned in, newest first: ID, repo, last
-  # activity, whether a resume unit is running, and the session's title (from its transcript).
-  python3 - "$AI_SANDBOX_GIT_BASEDIR" <<'PY'
-import glob, json, os, re, subprocess, sys
-base = sys.argv[1]
-rows = []
-for wt in glob.glob(os.path.join(base, '*', '.claude', 'worktrees', 'bridge-cse_*')):
-    key = os.path.basename(wt)[len('bridge-'):]
-    repo = wt[len(base) + 1:].split(os.sep)[0]
-    proj = os.path.expanduser('~/.claude/projects/' + re.sub(r'[^A-Za-z0-9]', '-', wt))
-    title, last = '', ''
-    for f in glob.glob(os.path.join(proj, '*.jsonl')):
-        for line in open(f, errors='replace'):
-            try:
-                d = json.loads(line)
-            except ValueError:
-                continue
-            if d.get('type') == 'custom-title' and d.get('customTitle'):
-                title = d['customTitle']
-            elif d.get('type') == 'ai-title' and d.get('aiTitle') and not title:
-                title = d['aiTitle']
-            if d.get('timestamp', '') > last:
-                last = d['timestamp']
-    if not last:
-        continue  # never used
-    unit = 'rc-resume@%s.service' % key
-    up = subprocess.run(['systemctl', '--user', 'is-active', '-q', unit]).returncode == 0
-    rows.append((last, key, repo, 'resumed' if up else '-', title))
-if not rows:
-    print('no Remote Control session worktrees under %s' % base)
-for last, key, repo, up, title in sorted(rows, reverse=True):
-    print('%s  %-22s  %s  %-7s  %s' % (key, repo, last[:16].replace('T', ' '), up, title))
-PY
-  exit 0
-fi
+sessions() { python3 "$AI_SANDBOX_LIB/rc_sessions.py" "$AI_SANDBOX_GIT_BASEDIR" "$AI_SANDBOX_RESUME_MAX_AGE" "$@"; }
 
-key=$(rc_session_key "$1") || die "not a session ID: $1"
-dir=$(rc_session_worktree "$key") || die "no worktree for $key under $AI_SANDBOX_GIT_BASEDIR/*/.claude/worktrees; run rc-resume with no arguments to list sessions"
-claude_trust_dir "$dir"
-
-unit="rc-resume@$key.service"
-if systemctl --user is-active -q "$unit"; then
-  echo "$unit already running"
-else
+# resume KEY [--no-block]: start rc-resume@KEY unless it's already running.
+resume() {
+  local key=$1 dir unit="rc-resume@$1.service"
+  dir=$(rc_session_worktree "$key") || die "no worktree for $key under $AI_SANDBOX_GIT_BASEDIR/*/.claude/worktrees; run rc-resume with no arguments to list sessions"
+  claude_trust_dir "$dir"
+  if systemctl --user is-active -q "$unit"; then
+    echo "$unit already running"
+    return 0
+  fi
   systemctl --user reset-failed "$unit" 2>/dev/null || true
-  systemctl --user start "$unit"
+  systemctl --user start ${2:+"$2"} "$unit"
   echo "started $unit: reattaching $(rc_session_api_id "$key") in $dir"
-fi
+}
+
+case "${1:-}" in
+  '')
+    rows=$(sessions)
+    [ -n "$rows" ] || { echo "no Remote Control session worktrees under $AI_SANDBOX_GIT_BASEDIR"; exit 0; }
+    while IFS=$'\t' read -r key repo last state title; do
+      printf '%s  %-20s  %s  %-7s  %s\n' "$key" "$repo" "$(cut -c1-16 <<<"$last" | tr T ' ')" "$state" "$title"
+    done <<<"$rows"
+    ;;
+  --cut-off)
+    repo=${2:-}
+    [ -z "$repo" ] || [[ "$repo" =~ ^[A-Za-z0-9_][A-Za-z0-9_.-]*$ ]] || die "unsupported repo name: $repo"
+    found=0
+    while IFS=$'\t' read -r key _ _ state title; do
+      [ "$state" = cut-off ] || continue
+      found=1
+      echo "cut-off session: $key ${title:+($title)}"
+      # --no-block: rc@<repo>'s ExecStart calls this, and must not wait on another unit's job.
+      resume "$key" --no-block || warn "could not resume $key"
+    done < <(sessions ${repo:+"$repo"})
+    [ $found = 1 ] || echo "no cut-off sessions${repo:+ for $repo}"
+    ;;
+  -*) die "usage: rc-resume [<session-id> | --cut-off [<repo>]]" ;;
+  *)
+    key=$(rc_session_key "$1") || die "not a session ID: $1"
+    resume "$key"
+    ;;
+esac

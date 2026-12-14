@@ -17,7 +17,7 @@ new_home() {
   export HOME="$T/home" XDG_CONFIG_HOME="$T/home/.config"
   unset AI_SANDBOX_CONFIG AI_SANDBOX_SHARE AI_SANDBOX_BIN AI_SANDBOX_UNIT_DIR
   unset AI_SANDBOX_GIT_BASEDIR AI_SANDBOX_SECRETS_BACKEND AI_SANDBOX_SECRETS_DIR
-  unset AI_SANDBOX_HOSTNAME AI_SANDBOX_NAME_PREFIX AI_SANDBOX_SPAWN_MODE AI_SANDBOX_PERMISSION_MODE AI_SANDBOX_REFRESH_INTERVAL
+  unset AI_SANDBOX_HOSTNAME AI_SANDBOX_NAME_PREFIX AI_SANDBOX_SPAWN_MODE AI_SANDBOX_PERMISSION_MODE AI_SANDBOX_REFRESH_INTERVAL AI_SANDBOX_RESUME_MAX_AGE
   unset AI_SANDBOX_MODULES AI_SANDBOX_STATE AI_SANDBOX_VERSIONS AI_SANDBOX_MODULES_DIR AI_SANDBOX_PLATFORM
   unset XDG_STATE_HOME DOLT_CREDS_JWK TEST_CRED DOLTHUB_ACCOUNT DH_TOKEN BEADS_PORT BEADS_DATA BEADS_DOLT
   mkdir -p "$HOME/.secrets" && chmod 700 "$HOME/.secrets"
@@ -274,6 +274,34 @@ test_rc_start_rejects_bad_args() {
   assert_fails rc-start 'not-cloned-yet'   # bare name that doesn't exist: needs owner/repo
 }
 
+# _session REPO KEY TIMESTAMP TITLE: a Remote Control session worktree with a transcript.
+_session() {
+  local wt="$HOME/src/$1/.claude/worktrees/bridge-$2" proj
+  [[ "$2" == cse_* ]] || wt="$HOME/src/$1/.claude/worktrees/bridge-cse_$2"
+  mkdir -p "$wt"
+  proj="$HOME/.claude/projects/$(sed 's/[^A-Za-z0-9]/-/g' <<<"$wt")"
+  mkdir -p "$proj"
+  printf '{"type":"user","timestamp":"%s"}\n' "$3" > "$proj/s.jsonl"
+  [ -z "$4" ] || printf '{"type":"custom-title","customTitle":"%s"}\n' "$4" >> "$proj/s.jsonl"
+}
+
+test_rc_session_args_shared() {
+  # Fresh (ai-sandbox-rc) and resumed (ai-sandbox-rc-resume) servers take their session flags
+  # from rc_session_args, so both give sessions the same permission settings.
+  ai-sandbox-init-config AI_SANDBOX_PERMISSION_MODE=bypassPermissions >/dev/null
+  # shellcheck source=../lib/common.sh
+  source "$AI_SANDBOX_LIB/common.sh"; config_load
+  assert_eq "$(rc_session_args | tr '\n' ' ')" "--permission-mode bypassPermissions "
+  AI_SANDBOX_PERMISSION_MODE=''; assert_eq "$(rc_session_args)" ""
+  local f
+  for f in ai-sandbox-rc ai-sandbox-rc-resume; do
+    grep -q '< <(rc_session_args)' "$REPO/bin/$f" || { echo "$f doesn't use rc_session_args"; return 1; }
+    grep -q '^rc_server_env$' "$REPO/bin/$f" || { echo "$f doesn't use rc_server_env"; return 1; }
+    if grep -q -- '--permission-mode' "$REPO/bin/$f"; then echo "$f sets --permission-mode itself"; return 1; fi
+  done
+  assert_fails ai-sandbox-init-config --force AI_SANDBOX_RESUME_MAX_AGE=soon
+}
+
 test_rc_resume_ids_and_listing() {
   ai-sandbox-init-config "AI_SANDBOX_GIT_BASEDIR=$HOME/src" >/dev/null
   # shellcheck source=../lib/common.sh
@@ -290,17 +318,31 @@ test_rc_resume_ids_and_listing() {
   assert_eq "$(rc_session_worktree "session_$x")" "$wt"
   assert_fails rc-resume '../etc'
   assert_fails rc-resume nosuchsession
-  # Listing: title and last activity come from the session's transcript.
-  local proj; proj="$HOME/.claude/projects/$(sed 's/[^A-Za-z0-9]/-/g' <<<"$wt")"
-  mkdir -p "$proj"
-  printf '%s\n' '{"type":"user","timestamp":"2026-12-12T06:21:05.405Z"}' \
-    '{"type":"custom-title","customTitle":"repo1: spikes"}' > "$proj/s.jsonl"
+  # States come from the worktree, the transcript (title, last activity) and running processes.
+  local now old; now=$(date -u +%Y-%m-%dT%H:%M:%S.000Z); old=$(date -u -d '-10 days' +%Y-%m-%dT%H:%M:%S.000Z)
+  _session repo1 "$x" "$now" "repo1: spikes"
+  _session repo1 cse_done1 "$now" "done ret repo1: finished"
+  _session repo2 cse_old1 "$old" ""
   mkdir -p "$HOME/src/repo1/.claude/worktrees/bridge-cse_unused"
   local out; out=$(rc-resume)
   assert_contains "$out" "cse_$x  repo1"
-  assert_contains "$out" "2026-12-12 06:21"
-  assert_contains "$out" "repo1: spikes"
+  assert_contains "$out" "cut-off  repo1: spikes"
+  assert_contains "$out" "cse_done1  repo1"
+  assert_contains "$out" "done     done ret repo1: finished"
+  assert_contains "$out" "cse_old1  repo2"
+  assert_contains "$out" "old"
   if grep -q cse_unused <<<"$out"; then echo "listed a worktree with no transcript"; return 1; fi
+  assert_eq "$(python3 "$AI_SANDBOX_LIB/rc_sessions.py" "$HOME/src" 7 repo2 | cut -f1,4)" "cse_old1	old"
+  assert_eq "$(python3 "$AI_SANDBOX_LIB/rc_sessions.py" "$HOME/src" 30 repo2 | cut -f4)" "cut-off"
+  # A process serving the session (its argv has --session-id) makes it live.
+  python3 -c 'import time; time.sleep(30)' --session-id "session_$x" & local pid=$!
+  sleep 0.2
+  assert_contains "$(python3 "$AI_SANDBOX_LIB/rc_sessions.py" "$HOME/src" 7 repo1 | grep "cse_$x" | cut -f4)" live
+  kill $pid
+  # Nothing cut off in repo2 within 7 days: nothing to start.
+  assert_contains "$(rc-resume --cut-off repo2)" "no cut-off sessions for repo2"
+  assert_fails rc-resume --cut-off '../etc'
+  assert_fails rc-resume --bogus
 }
 
 test_managed_block() {

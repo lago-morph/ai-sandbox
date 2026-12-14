@@ -32,6 +32,10 @@
 # How often rc-refresh.timer fast-forwards served repos (systemd time span).
 # AI_SANDBOX_REFRESH_INTERVAL=10min
 
+# Sessions active in the last this-many days whose server went away are reattached when their
+# repo's server starts (rc-start, restart, boot); older ones are left alone (rc-resume lists them).
+# AI_SANDBOX_RESUME_MAX_AGE=7
+
 # on: deny the tools in templates/claude/lean-tools.json in ~/.claude/settings.json, which takes
 # them out of every session's context (the claude-code-remote MCP server, Artifact, ...).
 # off: remove those rules. See README.md.

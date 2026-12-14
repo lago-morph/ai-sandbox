@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # Usage: ai-sandbox-rc <repo>
-# ExecStart of the rc@<repo> systemd unit: refreshes the repo's checkout, then runs
+# ExecStart of the rc@<repo> systemd unit: refreshes the repo's checkout, reattaches the repo's
+# sessions that an earlier server left cut off (rc-resume --cut-off), then runs
 # `claude remote-control` in it with settings from the host config. Not meant to be run by hand.
 set -euo pipefail
 here=$(cd "$(dirname "$(readlink -f "$0")")" && pwd)
@@ -14,16 +15,12 @@ secrets_init
 
 name=${1:?usage: ai-sandbox-rc <repo>}
 dir="$AI_SANDBOX_GIT_BASEDIR/$name"
-export PATH="$AI_SANDBOX_BIN:$PATH"
+rc_server_env
 cd "$dir"
 rc-refresh --switch "$name" || warn "refresh of $name failed; starting anyway"
-
-export CLAUDE_REMOTE_CONTROL_SESSION_NAME_PREFIX=${AI_SANDBOX_NAME_PREFIX:-$(hostname -s)}
-# Remote Control refuses to start with a long-lived (setup-token) token in the environment; it
-# needs the claude.ai login in ~/.claude/.credentials.json.
-unset CLAUDE_CODE_OAUTH_TOKEN
+rc-resume --cut-off "$name" || warn "resuming cut-off sessions of $name failed; starting anyway"
 
 args=(remote-control --name "$(rc_display_name "$name")" --spawn "$AI_SANDBOX_SPAWN_MODE")
 [ "$AI_SANDBOX_SPAWN_MODE" = worktree ] && args+=(--no-create-session-in-dir)
-[ -n "$AI_SANDBOX_PERMISSION_MODE" ] && args+=(--permission-mode "$AI_SANDBOX_PERMISSION_MODE")
+mapfile -t -O "${#args[@]}" args < <(rc_session_args)
 exec claude "${args[@]}"
