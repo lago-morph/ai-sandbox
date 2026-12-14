@@ -1,8 +1,8 @@
 # shellcheck shell=bash
-# Lingering, the rc@ template, the refresh timer, and the ai-sandbox repo's own Remote
+# Lingering, the rc@ and rc-resume@ templates, the refresh timer, and the ai-sandbox repo's own Remote
 # Control server (the only one enabled at boot).
 
-UNITS=(rc@.service rc-refresh.service rc-refresh.timer)
+UNITS=(rc@.service rc-resume@.service rc-refresh.service rc-refresh.timer)
 
 # Exit 0 if UNIT is running and stays up: a server that exits at once (and is restarted every
 # 15s) is briefly "active" too, so a unit that only just started is watched for a few seconds.
@@ -41,7 +41,8 @@ apply() {
   mkdir -p "$AI_SANDBOX_UNIT_DIR"
   for u in "${UNITS[@]}"; do
     if ! cmp -s <(render "$AI_SANDBOX_REPO_DIR/templates/systemd/$u") "$AI_SANDBOX_UNIT_DIR/$u"; then
-      render "$AI_SANDBOX_REPO_DIR/templates/systemd/$u" > "$AI_SANDBOX_UNIT_DIR/$u"; changed=1
+      render "$AI_SANDBOX_REPO_DIR/templates/systemd/$u" > "$AI_SANDBOX_UNIT_DIR/$u"
+      [ "$u" = rc@.service ] && changed=1
     fi
   done
   systemctl --user daemon-reload
@@ -49,7 +50,8 @@ apply() {
   systemctl --user restart rc-refresh.timer
   systemctl --user enable -q "$self"
   if _stays_up "$self"; then
-    # Restarting would drop connected sessions, so leave that to the user.
+    # Restarting would drop connected sessions, so leave that to the user. Only a change to
+    # rc@.service itself matters to it.
     if [ $changed = 1 ]; then
       warn "$self is running with the previous unit; restart it to apply: systemctl --user restart $self"
     fi

@@ -1,6 +1,6 @@
 ---
 name: host-config
-description: Create, show or change this machine's ai-sandbox host config (~/.config/ai-sandbox/config) and apply it. Use when the user asks to set up or change the sandbox's hostname, name prefix, permission mode, git base dir, secrets location/backend, spawn mode, refresh interval, or which modules it uses (AI_SANDBOX_MODULES), or asks what the host config is.
+description: Create, show or change this machine's ai-sandbox host config (~/.config/ai-sandbox/config) and apply it. Use when the user asks to set up or change the sandbox's hostname, name prefix, permission mode, git base dir, secrets location/backend, spawn mode, refresh interval, how far back cut-off sessions are resumed (AI_SANDBOX_RESUME_MAX_AGE), or which modules it uses (AI_SANDBOX_MODULES), or asks what the host config is.
 ---
 
 # ai-sandbox host config
@@ -27,8 +27,9 @@ current one and confirming. It validates the result before writing it.
 3. Run `./setup.sh` to apply.
 4. Settings read by Remote Control servers (`AI_SANDBOX_NAME_PREFIX`, `AI_SANDBOX_SPAWN_MODE`,
    `AI_SANDBOX_PERMISSION_MODE`, the secrets keys) only take effect when a server restarts:
-   `systemctl --user restart rc@<repo>`. That drops its connected sessions, and restarting the
-   ai-sandbox repo's own server ends this session. Ask first.
+   `systemctl --user restart rc@<repo>`. That drops its connected sessions (the new server
+   reattaches them with `rc-resume`, but whatever they were doing is interrupted), and
+   restarting the ai-sandbox repo's own server cuts off this session. Ask first.
 
 ## Cautions
 - `AI_SANDBOX_MODULES` turns modules on (modules/README.md). Removing a name never uninstalls

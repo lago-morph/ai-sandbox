@@ -50,6 +50,7 @@ config_defaults() {
   : "${AI_SANDBOX_SPAWN_MODE:=worktree}"
   : "${AI_SANDBOX_PERMISSION_MODE:=}"
   : "${AI_SANDBOX_REFRESH_INTERVAL:=10min}"
+  : "${AI_SANDBOX_RESUME_MAX_AGE:=7}"
   : "${AI_SANDBOX_LEAN_TOOLS:=on}"
   : "${AI_SANDBOX_MODULES:=}"
 }
@@ -71,6 +72,8 @@ config_validate() {
     die "unknown AI_SANDBOX_SECRETS_BACKEND '$AI_SANDBOX_SECRETS_BACKEND' (no lib/secrets/$AI_SANDBOX_SECRETS_BACKEND.sh)"
   [ -z "$AI_SANDBOX_HOSTNAME" ] || [[ "$AI_SANDBOX_HOSTNAME" =~ ^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$ ]] ||
     die "AI_SANDBOX_HOSTNAME must be a lowercase hostname label (letters, digits, '-'; got '$AI_SANDBOX_HOSTNAME')"
+  [[ "$AI_SANDBOX_RESUME_MAX_AGE" =~ ^[0-9]+$ ]] ||
+    die "AI_SANDBOX_RESUME_MAX_AGE must be a whole number of days (got '$AI_SANDBOX_RESUME_MAX_AGE')"
   [[ "$AI_SANDBOX_NAME_PREFIX" =~ ^[A-Za-z0-9_.-]*$ ]] ||
     die "AI_SANDBOX_NAME_PREFIX may only contain letters, digits, '.', '_' and '-'"
   local m
@@ -96,6 +99,42 @@ config_require() {
 # Remote Control server name shown in claude.ai for a repo.
 rc_display_name() {
   if [ -n "$AI_SANDBOX_NAME_PREFIX" ]; then printf '%s-%s' "$AI_SANDBOX_NAME_PREFIX" "$1"; else printf '%s' "$1"; fi
+}
+
+# rc_server_env: the environment both rc@<repo> and rc-resume@<id> servers run claude in.
+rc_server_env() {
+  export PATH="$AI_SANDBOX_BIN:$PATH"
+  export CLAUDE_REMOTE_CONTROL_SESSION_NAME_PREFIX=${AI_SANDBOX_NAME_PREFIX:-$(hostname -s)}
+  # Remote Control refuses to start with a long-lived (setup-token) token in the environment; it
+  # needs the claude.ai login in ~/.claude/.credentials.json.
+  unset CLAUDE_CODE_OAUTH_TOKEN
+}
+# rc_session_args: prints, one per line, the `claude remote-control` flags that set up the
+# sessions a server runs. rc@<repo> (fresh sessions) and rc-resume@<id> (a reattached one) both
+# use exactly these, so a resumed session gets the same permission settings as a fresh one.
+rc_session_args() {
+  if [ -n "$AI_SANDBOX_PERMISSION_MODE" ]; then printf '%s\n' --permission-mode "$AI_SANDBOX_PERMISSION_MODE"; fi
+}
+
+# A Remote Control session has one ID in two forms: cse_<x> (the worktree it was spawned in is
+# .claude/worktrees/bridge-cse_<x>) and session_<x> (what claude.ai shows). rc-resume takes
+# either, or the bare <x>.
+# rc_session_key ID -> stdout: cse_<x>, the form used in unit and worktree names.
+rc_session_key() {
+  local x=${1#cse_}; x=${x#session_}
+  [[ "$x" =~ ^[A-Za-z0-9]+$ ]] || return 1
+  printf 'cse_%s' "$x"
+}
+# rc_session_api_id ID -> stdout: the form `claude remote-control --session-id` takes.
+rc_session_api_id() { local k; k=$(rc_session_key "$1") || return 1; printf 'session_%s' "${k#cse_}"; }
+# rc_session_worktree ID -> stdout: the worktree session ID was spawned in; exit 1 if none.
+rc_session_worktree() {
+  local k d
+  k=$(rc_session_key "$1") || return 1
+  for d in "$AI_SANDBOX_GIT_BASEDIR"/*/.claude/worktrees/"bridge-$k"; do
+    [ -d "$d" ] && { printf '%s' "$d"; return 0; }
+  done
+  return 1
 }
 
 # ---------------------------------------------------------------- secrets

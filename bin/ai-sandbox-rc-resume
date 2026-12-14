@@ -1,0 +1,25 @@
+#!/usr/bin/env bash
+# Usage: ai-sandbox-rc-resume <session-id>
+# ExecStart of the rc-resume@<session-id> systemd unit: reattaches one earlier Remote Control
+# session (`claude remote-control --session-id`) in the worktree it was spawned in, with the same
+# environment and session flags as rc@<repo> gives a fresh session. Not meant to be run by hand;
+# use rc-resume.
+set -euo pipefail
+here=$(cd "$(dirname "$(readlink -f "$0")")" && pwd)
+if [ -z "${AI_SANDBOX_LIB:-}" ]; then
+  if [ -f "$here/../setup.sh" ]; then AI_SANDBOX_LIB=$(cd "$here/../lib" && pwd); else AI_SANDBOX_LIB=$HOME/.local/share/ai-sandbox/lib; fi
+fi
+# shellcheck source=../lib/common.sh
+source "$AI_SANDBOX_LIB/common.sh"
+config_require
+secrets_init
+
+id=${1:?usage: ai-sandbox-rc-resume <session-id>}
+dir=$(rc_session_worktree "$id") || die "no worktree for session $id under $AI_SANDBOX_GIT_BASEDIR/*/.claude/worktrees"
+claude_trust_dir "$dir"
+rc_server_env
+cd "$dir"
+
+args=(remote-control --session-id "$(rc_session_api_id "$id")")
+mapfile -t -O "${#args[@]}" args < <(rc_session_args)
+exec claude "${args[@]}"

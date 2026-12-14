@@ -8,3 +8,5 @@
 - Never print credentials or write them to logs, command output, or files.
 - Never start `claude remote-control` as a Bash background task; Remote Control servers are
   managed by the ai-sandbox repo (see its CLAUDE.md).
+- Sessions whose server stopped come back when their repo's `rc@<repo>` starts. If one is still
+  missing, `rc-resume` lists sessions and their state and `rc-resume <session-id>` reattaches one.

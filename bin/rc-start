@@ -4,9 +4,12 @@
 #   1. Clones owner/repo into the git base dir if it isn't there.
 #   2. Puts the main checkout on the default branch and fast-forwards it.
 #   3. Marks the checkout trusted for Claude Code.
-#   4. Starts systemd user unit rc@<repo>. It is NOT enabled at boot (only the ai-sandbox
-#      repo's own unit is, via setup). It refreshes the checkout before each start.
-# Rerunning on a repo that is already served just refreshes its checkout.
+#   4. Reattaches the repo's sessions an earlier server left cut off (rc-resume --cut-off).
+#   5. Starts systemd user unit rc@<repo>. It is NOT enabled at boot (only the ai-sandbox
+#      repo's own unit is, via setup). Each start refreshes the checkout and reattaches cut-off
+#      sessions again (after a restart or reboot too).
+# Rerunning on a repo that is already served refreshes its checkout and reattaches cut-off
+# sessions.
 # Manage: systemctl --user status|restart|stop rc@<repo>; journalctl --user -u rc@<repo>
 set -euo pipefail
 here=$(cd "$(dirname "$(readlink -f "$0")")" && pwd)
@@ -39,6 +42,7 @@ git -C "$dir" rev-parse --is-inside-work-tree >/dev/null 2>&1 || die "$dir is no
 
 rc-refresh --switch "$name"
 claude_trust_dir "$dir"
+rc-resume --cut-off "$name" || warn "resuming cut-off sessions of $name failed"
 
 unit="rc@$name.service"
 if systemctl --user is-active -q "$unit"; then

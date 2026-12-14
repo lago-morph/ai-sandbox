@@ -16,9 +16,20 @@ Read README.md for what setup does, the config keys, and the layout.
   Other repos are not started at boot; only `rc@<this repo>` is.
 - Stop: `systemctl --user stop rc@<repo>`. List: `systemctl --user list-units 'rc@*'`.
   Logs: `journalctl --user -u rc@<repo>`.
-- Never run `claude remote-control` directly or as a background task; use `rc-start`/systemd.
+- Cut-off sessions (their server stopped while they were open) come back on their own: every
+  start of `rc@<repo>` (rc-start, restart, boot) runs `rc-resume --cut-off <repo>`, which starts
+  `rc-resume@cse_<x>` for each one, with the same permission settings as a fresh session.
+  `rc-resume` lists sessions and their state (live, cut-off, done, old); `rc-resume <id>`
+  reattaches one by hand (e.g. an `old` one); `rc-resume --cut-off` does every repo.
+  "Cut off" = worktree still there, nothing serving it, title not starting with "done", active
+  in the last `AI_SANDBOX_RESUME_MAX_AGE` days (default 7). When the user's sessions aren't
+  reconnecting, run `rc-resume` first.
+- Never run `claude remote-control` directly or as a background task; use `rc-start`,
+  `rc-resume` or systemd.
 - Only one server can serve a directory. After one is killed, a new one may be refused as
   "already served" for 1-2 minutes until the old registration expires; the unit retries itself.
+  Resume units (`rc-resume@*`) give up after 4 failed starts in 10 minutes (e.g. the session
+  was deleted on claude.ai); `systemctl --user list-units 'rc-resume@*' --all` shows them.
 - Every change to the host goes through this repo: if a task needs a host change (files in
   `/etc`, `~/.claude/settings.json`, packages, units), add or extend a step in `lib/steps/` and
   apply it with setup. Don't hand-edit the host and stop there.
@@ -29,10 +40,11 @@ Read README.md for what setup does, the config keys, and the layout.
 - The host only changes when `./setup.sh` runs. Run `./setup.sh --check` first and show the user
   what will change. Run setup from the main checkout once changes are merged, or from a worktree
   to try out unmerged changes (tell the user if you do).
-- Restarting `rc@<repo>` drops every session connected to it. **Restarting `rc@<this repo>` ends
+- Restarting `rc@<repo>` drops every session connected to it; the new server reattaches them
+  (`rc-resume`), but work they were doing is interrupted. **Restarting `rc@<this repo>` cuts off
   your own session**: tell the user and get confirmation first.
 - Files setup manages (don't hand-edit; change the repo and re-run setup): `~/.local/bin/{rc-*,ai-sandbox-*}`,
-  `~/.local/share/ai-sandbox/`, `~/.config/systemd/user/{rc@.service,rc-refresh.*}`, the
+  `~/.local/share/ai-sandbox/`, `~/.config/systemd/user/{rc@.service,rc-resume@.service,rc-refresh.*}`, the
   ai-sandbox block in `~/.claude/CLAUDE.md`, `remoteDialogSeen` in `~/.claude.json`, the `(ai-sandbox)` auto mode rules, the `Bash`
   allow rule, and the lean-tools deny rules, `enableArtifact`, the `ai-sandbox-status` SessionStart hook and modules' entries in `~/.claude/settings.json`; for each installed module its `~/.local/bin/ai-sandbox-<name>-*` commands, skills in `~/.claude/skills/`, units in `~/.config/systemd/user/`, and `~/.local/state/ai-sandbox/modules-installed`; for beads also `~/.config/bd/config.yaml` and dolt's global `user.name`/`user.email`/`user.creds` (key in `~/.dolt/creds/`); for kind also `/etc/sysctl.d/60-inotify-kind.conf`; for docker the user's `docker` group membership; and (with `AI_SANDBOX_HOSTNAME`) `/etc/wsl.conf`
   `[network]`, `/etc/hosts`'s `127.0.1.1` line.

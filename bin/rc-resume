@@ -1,0 +1,64 @@
+#!/usr/bin/env bash
+# Usage: rc-resume                       list Remote Control sessions and their state
+#        rc-resume <session-id>          reattach one (cse_<x>, session_<x> or <x>)
+#        rc-resume --cut-off [<repo>]    reattach every cut-off session (of one repo)
+# A session spawned by an rc@<repo> server (worktree mode) drops off claude.ai when that server
+# stops; a new server doesn't take it back. This starts systemd user unit rc-resume@cse_<x>,
+# which runs `claude remote-control --session-id` in the session's worktree with the same
+# permission settings as a fresh session, so the same conversation reconnects.
+# "cut-off": worktree still there, nothing serving it, title doesn't start with "done", active
+# in the last AI_SANDBOX_RESUME_MAX_AGE days (lib/rc_sessions.py). ai-sandbox-rc runs
+# `--cut-off <repo>` whenever rc@<repo> starts (rc-start, restart, boot).
+# Manage: systemctl --user status|stop rc-resume@cse_<x>; journalctl --user -u rc-resume@cse_<x>
+set -euo pipefail
+here=$(cd "$(dirname "$(readlink -f "$0")")" && pwd)
+if [ -z "${AI_SANDBOX_LIB:-}" ]; then
+  if [ -f "$here/../setup.sh" ]; then AI_SANDBOX_LIB=$(cd "$here/../lib" && pwd); else AI_SANDBOX_LIB=$HOME/.local/share/ai-sandbox/lib; fi
+fi
+# shellcheck source=../lib/common.sh
+source "$AI_SANDBOX_LIB/common.sh"
+config_require
+
+sessions() { python3 "$AI_SANDBOX_LIB/rc_sessions.py" "$AI_SANDBOX_GIT_BASEDIR" "$AI_SANDBOX_RESUME_MAX_AGE" "$@"; }
+
+# resume KEY [--no-block]: start rc-resume@KEY unless it's already running.
+resume() {
+  local key=$1 dir unit="rc-resume@$1.service"
+  dir=$(rc_session_worktree "$key") || die "no worktree for $key under $AI_SANDBOX_GIT_BASEDIR/*/.claude/worktrees; run rc-resume with no arguments to list sessions"
+  claude_trust_dir "$dir"
+  if systemctl --user is-active -q "$unit"; then
+    echo "$unit already running"
+    return 0
+  fi
+  systemctl --user reset-failed "$unit" 2>/dev/null || true
+  systemctl --user start ${2:+"$2"} "$unit"
+  echo "started $unit: reattaching $(rc_session_api_id "$key") in $dir"
+}
+
+case "${1:-}" in
+  '')
+    rows=$(sessions)
+    [ -n "$rows" ] || { echo "no Remote Control session worktrees under $AI_SANDBOX_GIT_BASEDIR"; exit 0; }
+    while IFS=$'\t' read -r key repo last state title; do
+      printf '%s  %-20s  %s  %-7s  %s\n' "$key" "$repo" "$(cut -c1-16 <<<"$last" | tr T ' ')" "$state" "$title"
+    done <<<"$rows"
+    ;;
+  --cut-off)
+    repo=${2:-}
+    [ -z "$repo" ] || [[ "$repo" =~ ^[A-Za-z0-9_][A-Za-z0-9_.-]*$ ]] || die "unsupported repo name: $repo"
+    found=0
+    while IFS=$'\t' read -r key _ _ state title; do
+      [ "$state" = cut-off ] || continue
+      found=1
+      echo "cut-off session: $key ${title:+($title)}"
+      # --no-block: rc@<repo>'s ExecStart calls this, and must not wait on another unit's job.
+      resume "$key" --no-block || warn "could not resume $key"
+    done < <(sessions ${repo:+"$repo"})
+    [ $found = 1 ] || echo "no cut-off sessions${repo:+ for $repo}"
+    ;;
+  -*) die "usage: rc-resume [<session-id> | --cut-off [<repo>]]" ;;
+  *)
+    key=$(rc_session_key "$1") || die "not a session ID: $1"
+    resume "$key"
+    ;;
+esac
