@@ -145,7 +145,8 @@ still there (worktrees of finished sessions are removed), nothing serves it, its
 start with "done", and it was active in the last `AI_SANDBOX_RESUME_MAX_AGE` days.
 `rc-resume` lists sessions newest first with their state (`live`, `cut-off`, `done`, `old`) and
 title; `rc-resume <id>` reattaches any one by hand (`cse_<x>`, `session_<x>` from the claude.ai
-URL, or `<x>`). A resume unit gives up after 4 failed starts in 10 minutes.
+URL, or `<x>`). A resume unit gives up after 4 failed starts in 10 minutes. Tested on a real host via
+`rc-start` and a restart; resuming at boot is untested (same code path).
 
 ## Configuration
 
