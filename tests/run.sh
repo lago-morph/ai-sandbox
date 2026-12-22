@@ -1374,6 +1374,30 @@ test_kind_modules_install_skill_and_lines() {
   assert_contains "$md" "read the \`kind\` skill"
 }
 
+# bd bootstrap picks the only beads database on the server when metadata.json has no project id, so
+# the clone must pass the one it was given. The beads lib is a stub: no server is touched.
+test_beads_clone_passes_project_id() {
+  ai-sandbox-init-config >/dev/null
+  mkdir -p "$T/mod/bin" "$T/mod/lib" "$HOME/.local/bin"
+  cp "$REPO/modules/beads/bin/ai-sandbox-beads-clone" "$T/mod/bin/"
+  cat > "$T/mod/lib/beads.sh" <<'EOS'
+BEADS_HOST=127.0.1.1 BEADS_PORT=1 BEADS_SYNC_LOCK=$HOME/lock BEADS_README=readme
+beads_halted() { return 1; }
+beads_reachable() { return 0; }
+beads_databases() { echo other; }
+beads_sql() { return 0; }
+cred_get() { echo acct; }
+EOS
+  # shellcheck disable=SC2016  # expanded by the stub
+  printf '#!/bin/bash\ncp .beads/metadata.json "$HOME/meta.json"\nexit 1\n' > "$HOME/.local/bin/bd"
+  chmod +x "$HOME/.local/bin/bd"
+  export AI_SANDBOX_LIB="$REPO/lib"
+  refute "$T/mod/bin/ai-sandbox-beads-clone" mydb 1234-abcd >/dev/null 2>&1
+  assert_eq "$(python3 -c 'import json,sys; d=json.load(open(sys.argv[1])); print(d["dolt_database"], d["project_id"])' "$HOME/meta.json")" "mydb 1234-abcd"
+  refute "$T/mod/bin/ai-sandbox-beads-clone" mydb >/dev/null 2>&1
+  assert_eq "$(python3 -c 'import json,sys; print("project_id" in json.load(open(sys.argv[1])))' "$HOME/meta.json")" False
+}
+
 # ------------------------------------------------------------------ main
 
 tests=$(declare -F | awk '{print $3}' | grep '^test_')
